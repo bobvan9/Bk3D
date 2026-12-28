@@ -608,8 +608,8 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
                 _host.Toast("Could not open a new window.");
                 return;
             }
-            target.SetThreeDMode(true);
-            if (!target.ThreeDMode || !_windows.Contains(w) || w.Released)
+            target.ActivateWorkspace();
+            if (!target.ThreeDWorkspace.Ready || !_windows.Contains(w) || w.Released)
             {
                 target.CloseDetachedSilently();
                 ResumeDetachedSource(w);

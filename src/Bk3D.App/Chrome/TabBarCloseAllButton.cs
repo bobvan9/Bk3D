@@ -1,4 +1,4 @@
-// The "Close all" button pinned at the right edge of a module's tab strip.
+// The "Close all" button pinned at the right edge of the window tab strip.
 
 using Bk3D.Editor;
 

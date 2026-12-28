@@ -13,13 +13,13 @@ public sealed partial class Renderer
 {
     private const int ParallelMinPixels = 150_000;
 
-    private static readonly bool ParallelEnabled = Environment.GetEnvironmentVariable("BKCAD_PARALLEL") != "0";
+    private static readonly bool ParallelEnabled = Environment.GetEnvironmentVariable("BK3D_PARALLEL") != "0";
     private static readonly int BandCount = ReadBandCount();
 
     private static int ReadBandCount()
     {
         var n = Environment.ProcessorCount;
-        var env = Environment.GetEnvironmentVariable("BKCAD_BANDS");
+        var env = Environment.GetEnvironmentVariable("BK3D_BANDS");
         if (int.TryParse(env, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) && v > 0) n = v;
         return Math.Max(1, n);
     }

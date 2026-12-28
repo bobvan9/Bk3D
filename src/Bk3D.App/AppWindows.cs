@@ -68,15 +68,15 @@ internal sealed class AppWindows : IDisposable
         foreach (var form in _forms.ToArray())
         {
             if (form.IsDisposed || !form.ActivateIfOpen(path)) continue;
-            form.RestoreFromTray();
+            form.RestoreWindow();
             return;
         }
-        var target = _forms.LastOrDefault(f => !f.IsDisposed && f.ThreeDMode)
-                     ?? (_lastActive is { IsDisposed: false } active ? active : null)
-                     ?? _forms.LastOrDefault(f => !f.IsDisposed);
+        var target = _lastActive is { IsDisposed: false } active
+            ? active
+            : _forms.LastOrDefault(f => !f.IsDisposed);
         if (target != null)
         {
-            target.RestoreFromTray();
+            target.RestoreWindow();
             if (target.OpenFromShell(path)) return;
         }
         OpenWindow(path);
@@ -168,7 +168,7 @@ internal sealed class AppWindows : IDisposable
             : _forms.LastOrDefault(f => !f.IsDisposed);
         if (target != null)
         {
-            target.RestoreFromTray();
+            target.RestoreWindow();
             return;
         }
         OpenWindow();

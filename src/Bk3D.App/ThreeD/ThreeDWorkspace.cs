@@ -153,7 +153,7 @@ internal sealed partial class ThreeDWorkspace : Control
     {
         try
         {
-            var text = Files.LocalStorage?.GetItem("3d:settings") ?? Files.LocalStorage?.GetItem("threed:settings");
+            var text = Files.LocalStorage?.GetItem("3d:settings");
             if (!string.IsNullOrEmpty(text))
                 return AppSettings.NormalizeSettings(JsonNode.Parse(text), AppSettings.Default);
         }
@@ -1428,8 +1428,7 @@ internal sealed partial class ThreeDWorkspace : Control
 
     private static bool CanOpen(string name)
     {
-        var low = name.ToLowerInvariant();
-        return Files.IsPartFile(name) || low.EndsWith(".json", StringComparison.Ordinal)
+        return Files.IsPartFile(name)
             || Files.IsStepFile(name) || Files.IsIgesFile(name) || Files.IsSolidWorksFile(name)
             || Files.IsParasolidFile(name) || Files.IsStlFile(name);
     }
@@ -1440,7 +1439,7 @@ internal sealed partial class ThreeDWorkspace : Control
         using var dlg = new OpenFileDialog
         {
             Title = Loc.T("Open 3D file"),
-            Filter = Loc.T("Parts and models|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*"),
+            Filter = Loc.T("Parts and models|*.bk3d;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*"),
         };
         if (dlg.ShowDialog(_host.HostForm) != DialogResult.OK) return;
         await OpenDevicePathAsync(dlg.FileName, openSignal);

@@ -167,7 +167,7 @@ public sealed class AssemblyModel
         var path = sourcePath;
         if (string.IsNullOrWhiteSpace(path))
         {
-            temp = Path.Combine(Path.GetTempPath(), $"bkcad-xcaf-{Guid.NewGuid():N}.stp");
+            temp = Path.Combine(Path.GetTempPath(), $"bk3d-xcaf-{Guid.NewGuid():N}.stp");
             File.WriteAllText(temp, stepText!, new UTF8Encoding(false));
             path = temp;
         }

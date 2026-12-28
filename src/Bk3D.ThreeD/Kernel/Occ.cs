@@ -1222,7 +1222,7 @@ public static partial class Occ
         }
     }
 
-    private static string TempPath(string ext) => Path.Combine(Path.GetTempPath(), $"bkcad-{Guid.NewGuid():N}.{ext}");
+    private static string TempPath(string ext) => Path.Combine(Path.GetTempPath(), $"bk3d-{Guid.NewGuid():N}.{ext}");
 
     private static void TryDelete(string path)
     {

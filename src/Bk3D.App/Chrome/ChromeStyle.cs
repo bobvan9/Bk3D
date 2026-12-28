@@ -34,7 +34,7 @@ internal static class ChromeStyle
         return f;
     }
 
-    /// <summary>The one UI font family for every text surface (native chrome, dialogs, panels, PDF web app).</summary>
+    /// <summary>The one UI font family for every text surface (native chrome, dialogs, panels).</summary>
     public static string UiFamily(bool mono = false) => mono ? MonoFamily() : UiFonts.FamilyName;
 
     public static string MonoFamily()

@@ -278,7 +278,7 @@ public static class Document
     }
 
     private const long MAX_INFLATED = 1_000_000_000;
-    private static readonly byte[] PART_MAGIC = "BKCADP1"u8.ToArray();
+    private static readonly byte[] PART_MAGIC = "BK3DP1"u8.ToArray();
 
     /// <summary>
     /// The part as file bytes: the document's JSON, then each imported body as a raw
@@ -316,14 +316,14 @@ public static class Document
         return ms.ToArray();
     }
 
-    /// <summary>
-    /// Part file bytes, whether written by this version or the JSON text an older one wrote.
-    /// </summary>
+    /// <summary>Part file bytes in the gzipped container format.</summary>
     public static PartDocument ParsePart(byte[] data)
     {
+        if (data.Length < 2 || data[0] != 0x1f || data[1] != 0x8b)
+            throw new DocumentException("This file is not a valid part file.");
         var body = Inflate(data);
         if (body.Length < PART_MAGIC.Length || !body.AsSpan(0, PART_MAGIC.Length).SequenceEqual(PART_MAGIC))
-            return ParseDocument(Encoding.UTF8.GetString(body));
+            throw new DocumentException("This file is not a valid part file.");
         var at = PART_MAGIC.Length;
         var headerLen = ReadLength(body, ref at);
         if (headerLen < 0 || headerLen > body.Length - at) throw Damage("header");
@@ -363,10 +363,8 @@ public static class Document
         return value;
     }
 
-    /// <summary>Container files are gzipped; an older part is the JSON text itself.</summary>
     private static byte[] Inflate(byte[] data)
     {
-        if (data.Length < 2 || data[0] != 0x1f || data[1] != 0x8b) return data;
         try
         {
             using var gz = new GZipStream(new MemoryStream(data), CompressionMode.Decompress);

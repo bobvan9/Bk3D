@@ -159,7 +159,7 @@ internal sealed class OptionsDialog : ShellDialog
                 null, out _));
         }
         rows.Add(SettingsUi.Hint(
-            "Click the box and press a new key combination. Reset restores the default; shortcuts in one module must be different.",
+            "Click the box and press a new key combination. Reset restores the default; shortcuts must be different.",
             SettingsUi.CardInnerWidth));
         return SettingsUi.Card("Shortcuts", rows.ToArray());
     }
@@ -201,7 +201,7 @@ internal sealed class OptionsDialog : ShellDialog
                 }
                 if (!seen.Add(gesture))
                 {
-                    MessageBox.Show(this, Loc.T("Shortcuts in the same module must be different."),
+                    MessageBox.Show(this, Loc.T("Shortcuts must be different."),
                         Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     if (_moduleTabIndex.TryGetValue(module, out var duplicateTab)) _frame.Select(duplicateTab);
                     return false;

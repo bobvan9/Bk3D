@@ -255,7 +255,7 @@ public static partial class TranslationsZh
         m["{0} is not a file 3D opens. Choose a part ({1}), a STEP file (.step, .stp), an IGES file (.igs, .iges), a SolidWorks part (.sldprt), a Parasolid text file (.x_t) or an STL file (.stl)."] = "{0} 不是 3D 可打开的文件。请选择零件 ({1})、STEP 文件 (.step、.stp)、IGES 文件 (.igs、.iges)、SolidWorks 零件 (.sldprt)、Parasolid 文本文件 (.x_t) 或 STL 文件 (.stl)。";
 
         // File dialog filters.
-        m["Parts and models|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*"] = "零件与模型|*.bk3d;*.json;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|所有文件 (*.*)|*.*";
+        m["Parts and models|*.bk3d;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|All files (*.*)|*.*"] = "零件与模型|*.bk3d;*.step;*.stp;*.igs;*.iges;*.sldprt;*.x_t;*.stl|所有文件 (*.*)|*.*";
         m["3D part (*.bk3d)|*.bk3d|All files (*.*)|*.*"] = "3D 零件 (*.bk3d)|*.bk3d|所有文件 (*.*)|*.*";
         m["STEP (*.step;*.stp)|*.step;*.stp|All files (*.*)|*.*"] = "STEP (*.step;*.stp)|*.step;*.stp|所有文件 (*.*)|*.*";
         m["IGES (*.igs;*.iges)|*.igs;*.iges|All files (*.*)|*.*"] = "IGES (*.igs;*.iges)|*.igs;*.iges|所有文件 (*.*)|*.*";

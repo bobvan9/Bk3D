@@ -1,6 +1,6 @@
 // Shared frame for the app-wide dialogs (message box and colour picker): a rounded borderless
 // window with a header (title and close button), a body hook and a right-aligned footer button
-// row. Painted with ThemeManager.Active so they match every workspace in light and dark themes.
+// row. Painted with ThemeManager.Active so they match the app in light and dark themes.
 
 using Bk3D.Editor;
 

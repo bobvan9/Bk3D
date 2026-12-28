@@ -1,4 +1,4 @@
-// The tab strip a workspace module puts above its documents when more than one
+// The tab strip the 3D workspace puts above its documents when more than one
 // window is open: one tab per window (icon, name, modified dot, close button)
 // and a "+" button for an empty window.
 
@@ -8,7 +8,7 @@ namespace Bk3D.App.Chrome;
 
 internal readonly record struct WindowTabInfo(string Title, string Icon, bool Dirty, bool Active);
 
-/// <summary>What a WindowTabBar shows and what its clicks do; implemented by each multi-window module.</summary>
+/// <summary>What a WindowTabBar shows and what its clicks do.</summary>
 internal interface IWindowTabSource
 {
     IReadOnlyList<WindowTabInfo> WindowTabs { get; }
@@ -27,8 +27,8 @@ internal sealed class WindowTabBar : Control
     private const float TabMax = 220;
     private readonly IWindowTabSource _source;
 
-    /// <summary>Which module's accent tints the strip.</summary>
-    public ModuleKind Module { get; set; } = ModuleKind.TwoD;
+    /// <summary>The workspace accent tinting the strip.</summary>
+    public ModuleKind Module { get; set; } = ModuleKind.ThreeD;
     private readonly List<(RectangleF Rect, int Index, string Title)> _tabs = new();
     private readonly TabDragGesture _drag;
     private int _hot = -1;

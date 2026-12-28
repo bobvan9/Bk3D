@@ -54,7 +54,7 @@ static class Program
     internal static bool IsSupportedPath(string path) =>
         Path.GetExtension(path).ToLowerInvariant() switch
         {
-            ".step" or ".stp" or ".igs" or ".iges" or ".sldprt" or ".x_t" or ".stl" or ".bk3d" or ".json" => true,
+            ".step" or ".stp" or ".igs" or ".iges" or ".sldprt" or ".x_t" or ".stl" or ".bk3d" => true,
             _ => false,
         };
 }

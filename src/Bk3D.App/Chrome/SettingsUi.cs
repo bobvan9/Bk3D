@@ -19,13 +19,6 @@ internal static class SettingsUi
     public const int CardInnerWidth = PageWidth - CardPadX * 2;
     public const int FieldLabelWidth = 168;
     public const int FieldHintWidth = CardInnerWidth - FieldLabelWidth - 8;
-    public const int MailCardPadX = 14;
-    public const int MailCardInnerWidth = 317;
-    public const int NoticeChipLeft = 18;
-    public const int NoticeChipTop = 14;
-    public const int NoticeChipSize = 34;
-    public const int NoticeTextLeft = 64;
-    public const int NoticeTextWidth = PageWidth - NoticeTextLeft - 18;
 
     public static TableLayoutPanel PageHeader(string title, string subtitle)
     {
@@ -88,9 +81,6 @@ internal static class SettingsUi
 
     public static SettingsCard Card(string title, params Control[] children) =>
         new(title, children, new Padding(CardPadX, 14, CardPadX, 16));
-
-    public static SettingsCard MailCard(string title, params Control[] children) =>
-        new(title, children, new Padding(MailCardPadX, 12, MailCardPadX, 13));
 
     public static TableLayoutPanel Field(string label, Control ctl, string? hint, out Label? hintLabel,
         int hintWidth = FieldHintWidth, bool fill = true)
@@ -201,8 +191,6 @@ internal static class SettingsUi
         BackColor = ThemeManager.Active.Border,
         Margin = new Padding(0, top, 0, bottom),
     };
-
-    public static NoticeCard NoticeCard(string icon, string title, string body) => new(icon, title, body);
 
     private static Label MakeHint(string text, int width)
     {
@@ -463,65 +451,5 @@ internal sealed class SettingsCard : TableLayoutPanel
         var h = (float)ActualHeight;
         if (w <= 0 || h <= 0) return;
         ChromeStyle.Box(g, new RectangleF(0, 0, w, h), 10f, t.BgElev, t.Border, 1f);
-    }
-}
-
-internal sealed class NoticeCard : TableLayoutPanel
-{
-    private readonly string _icon;
-
-    public NoticeCard(string icon, string title, string body)
-    {
-        _icon = icon;
-        var t = ThemeManager.Active;
-        ColumnCount = 1;
-        RowCount = 0;
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        Dock = DockStyle.Top;
-        Margin = new Padding(0, 0, 0, 12);
-        Padding = new Padding(SettingsUi.NoticeTextLeft, SettingsUi.NoticeChipTop, 18, 15);
-        ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        var titleLabel = new Label
-        {
-            Text = Loc.T(title),
-            AutoSize = true,
-            ForeColor = t.Fg,
-            Font = Dlg.Font(bold: true, pt: 10f),
-            Margin = new Padding(0, 0, 0, 2),
-            Dock = DockStyle.Top,
-        };
-        RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        Controls.Add(titleLabel, 0, RowCount);
-        RowCount++;
-        if (!string.IsNullOrEmpty(body))
-        {
-            var bodyLabel = new Label
-            {
-                Text = Loc.T(body),
-                AutoSize = true,
-                ForeColor = t.FgMuted,
-                MaximumSize = new Size(SettingsUi.NoticeTextWidth, 0),
-                Margin = new Padding(0),
-                Dock = DockStyle.Top,
-            };
-            RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            Controls.Add(bodyLabel, 0, RowCount);
-            RowCount++;
-        }
-    }
-
-    protected override void OnPaint(UiGraphics g)
-    {
-        var t = ThemeManager.Active;
-        var w = (float)ActualWidth;
-        var h = (float)ActualHeight;
-        if (w <= 0 || h <= 0) return;
-        var fill = ChromeStyle.Mixed(t.BgElev, t.Accent, t.IsDark ? 0.08f : 0.04f);
-        var border = ChromeStyle.Mixed(t.Border, t.Accent, t.IsDark ? 0.25f : 0.22f);
-        ChromeStyle.Box(g, new RectangleF(0, 0, w, h), 10f, fill, border, 1f);
-        var chip = new RectangleF(SettingsUi.NoticeChipLeft, SettingsUi.NoticeChipTop, SettingsUi.NoticeChipSize, SettingsUi.NoticeChipSize);
-        ChromeStyle.Fill(g, chip, 9f, t.AccentSoft);
-        ChromeStyle.Icon(g, _icon, ChromeStyle.Center(chip, 18f, 18f), t.AccentText);
     }
 }

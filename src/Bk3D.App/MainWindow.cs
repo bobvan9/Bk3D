@@ -20,8 +20,7 @@ internal interface IThreeDHost
     void FocusThreeDSearch();
     void Toast(string text);
     void ShowSettingsDialog();
-    bool ThreeDMode { get; }
-    void SetThreeDMode(bool threeD);
+    void ActivateWorkspace();
     ThreeDWorkspace ThreeDWorkspace { get; }
     bool IsDisposed { get; }
     void CloseDetachedSilently();
@@ -33,7 +32,6 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
     private readonly ThreeDWorkspace _threeD;
     private ThemeMode _themePref;
     private string? _startupPath;
-    private bool _threeDMode;
 
     internal int WindowColorIndex { get; set; }
 
@@ -65,7 +63,7 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
         {
             ArrangeChrome();
             ApplyTheme();
-            SetThreeDMode(true);
+            ActivateWorkspace();
             if (_startupPath is { Length: > 0 } path)
             {
                 _startupPath = null;
@@ -77,7 +75,6 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
 
     public Form HostForm => this;
     public ThemeMode ThemePreference => _themePref;
-    public bool ThreeDMode => _threeDMode;
 
     ThreeDWorkspace IThreeDHost.ThreeDWorkspace => _threeD;
     ThreeDWorkspace ITitleHost.ThreeD => _threeD;
@@ -97,19 +94,17 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
             Math.Max(MinimumSize.Height, (int)Math.Round(screen.Height * heightPercent / 100.0)));
     }
 
-    public void SetThreeDMode(bool threeD)
+    public void ActivateWorkspace()
     {
-        if (!threeD) return;
-        if (_threeDMode)
+        if (_threeD.Ready)
         {
             ArrangeChrome();
             _title.RefreshThreeD();
             return;
         }
-        _threeDMode = true;
         ArrangeChrome();
-        _threeD.Activate();
         _threeD.Visible = true;
+        _threeD.Activate();
         _threeD.FocusViewport();
         _title.RefreshThreeD();
         _title.Invalidate();
@@ -197,16 +192,8 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
         var titleH = (int)Math.Ceiling(40 * s);
         _title.Visible = true;
         _title.SetBounds(0, 0, w, titleH);
-        if (_threeDMode)
-        {
-            _threeD.Visible = true;
-            _threeD.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
-            _threeD.BringToFront();
-        }
-        else
-        {
-            _threeD.Visible = false;
-        }
+        _threeD.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
+        _threeD.BringToFront();
     }
 
     private void EnableFileDrop()
@@ -242,19 +229,19 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
     internal bool ActivateIfOpen(string path)
     {
         if (!_threeD.ActivatePath(path)) return false;
-        SetThreeDMode(true);
+        ActivateWorkspace();
         return true;
     }
 
     internal bool OpenFromShell(string path)
     {
         if (string.IsNullOrEmpty(path) || !Program.IsSupportedPath(path)) return false;
-        SetThreeDMode(true);
+        ActivateWorkspace();
         _ = _threeD.OpenFileAsync(path);
         return true;
     }
 
-    internal void RestoreFromTray()
+    internal void RestoreWindow()
     {
         if (IsDisposed) return;
         if (!Visible) Show();

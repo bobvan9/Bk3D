@@ -1,5 +1,6 @@
 // The .bk3d container: header JSON plus raw payload sections, gzipped.
 
+using System.IO.Compression;
 using System.Text;
 using Bk3D.ThreeD.Model;
 
@@ -39,12 +40,10 @@ public class PartFormatTests
     }
 
     [Fact]
-    public void APartSavedByTheOlderTextFormatStillOpens()
+    public void PlainJsonIsNotAPartFile()
     {
         var doc = DocWithBlobs(("i1", "b1", Stepish(200)));
-        var back = Document.ParsePart(Encoding.UTF8.GetBytes(Document.SerializeDocument(doc)));
-        Assert.Equal(doc.Blobs["b1"], back.Blobs["b1"]);
-        Assert.Equal("i1", ((ImportFeature)back.Features[0]).Id);
+        Assert.Matches("not a valid part", Throws(() => Document.ParsePart(Encoding.UTF8.GetBytes(Document.SerializeDocument(doc)))));
     }
 
     [Fact]
@@ -80,15 +79,16 @@ public class PartFormatTests
         var data = Document.SerializePart(DocWithBlobs(("i1", "b1", Stepish(20000))));
         Assert.Matches("damaged", Throws(() => Document.ParsePart(data[..(data.Length * 3 / 5)])));
         Assert.Matches("not a valid part", Throws(() => Document.ParsePart(Encoding.UTF8.GetBytes("nope"))));
-        Assert.Matches("not a part", Throws(() => Document.ParsePart(Encoding.UTF8.GetBytes("{}"))));
+        Assert.Matches("not a valid part", Throws(() => Document.ParsePart(Encoding.UTF8.GetBytes("{}"))));
     }
 
     [Fact]
     public void ALengthClaimedBeyondTheEndOfTheFileIsRejected()
     {
-        // "BKCADP1" then a header length far past the remaining bytes.
-        var raw = Encoding.UTF8.GetBytes("BKCADP1");
-        var forged = raw.Concat(BitConverter.GetBytes(400_000)).Concat(new byte[] { (byte)'{' }).ToArray();
-        Assert.Matches("damaged", Throws(() => Document.ParsePart(forged)));
+        // "BK3DP1" then a header length far past the remaining bytes, gzipped.
+        using var ms = new MemoryStream();
+        using (var gz = new GZipStream(ms, CompressionLevel.Fastest, leaveOpen: true))
+            gz.Write(Encoding.UTF8.GetBytes("BK3DP1").Concat(BitConverter.GetBytes(400_000)).Concat(new byte[] { (byte)'{' }).ToArray());
+        Assert.Matches("damaged", Throws(() => Document.ParsePart(ms.ToArray())));
     }
 }

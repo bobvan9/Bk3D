@@ -1,9 +1,8 @@
-// Unified title bar paint: brand + workspace name, menubar, quick access,
-// document title and state, command search with its results popup, the
-// PDF | 2D | 3D | PIC switch and the narrow-window menu button. Ported from
-// app/shell.ts (buildShell) and app/app.ts (bindShell command search and
-// syncChrome) — AGPL-3.0-only. The other workspaces feed their menus and
-// quick access items through ITitleHost.
+// Title bar paint: brand + app name, menubar, quick access, document title
+// and state, command search with its results popup and the narrow-window menu
+// button. Ported from app/shell.ts (buildShell) and app/app.ts (bindShell
+// command search and syncChrome) — AGPL-3.0-only. Menus and quick access items
+// come from ITitleHost.
 
 using Bk3D.App.ThreeD;
 using Bk3D.Editor;
@@ -147,7 +146,7 @@ internal sealed partial class TitleBarControl
     {
         _regions.Clear();
         var kind = ActiveModule();
-        
+
         var dark = ThemeManager.Active.IsDark;
         var fg = ThreeDTheme.Color("--text");
         var fg2 = ThreeDTheme.Color("--text-2");
@@ -180,7 +179,7 @@ internal sealed partial class TitleBarControl
             x = mr.Right + TbGap;
         }
 
-        // .tb-brand: icon and workspace name (the name hides at ≤1240px).
+        // .tb-brand: icon and app name (the name hides at ≤1240px).
         AppIcon.Draw(g, new RectangleF(x, 9, 22, 22));
         x += 22f;
         if (w > 1240)
@@ -309,7 +308,7 @@ internal sealed partial class TitleBarControl
                 ChromeStyle.Text(g, state, stateFont, fg3, new RectangleF(titleRect.Right + 6, 0, stateW + 2, H));
         }
 
-        // .tb-right: command search, theme, settings and the mode switch at the far right.
+        // .tb-right: command search, theme and settings at the far right.
         var rp = w - 8f - 6f;
         if (ShowSettingsButton(w))
         {
@@ -340,8 +339,8 @@ internal sealed partial class TitleBarControl
             Click = ShowThemeMenu,
         });
 
-        // Command search box: the 3D workspace types into a TextBox child that
-        // sits on top of the box; the other workspaces open the command palette.
+        // Command search box: the TextBox child sits on top of the box once the
+        // 3D workspace is ready; before that the painted placeholder shows.
         var searchFocused = showingThreeD && _searchBox?.Focused == true;
         ChromeStyle.Box(g, searchRect, 5, ThreeDTheme.Color("--panel"),
             searchFocused ? ThreeDTheme.Color("--focus") : border, searchFocused ? 2f : 1f);

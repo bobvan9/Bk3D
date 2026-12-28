@@ -1,8 +1,8 @@
-// Title bar: the application icon and workspace name, the menubar (File, Edit,
-// View, Tools, Help), quick access tools, the centered document name with its
-// state, command search, theme and settings. Ported from
-// reference/everything/src/cad/src/ui/shell.js and app.js (AGPL-3.0-only); the
-// three-menu layout from the parametric app's shell.ts.
+// Title bar: the application icon and name, the menubar (File, Edit, View,
+// Tools, Help), quick access tools, the centered document name with its state,
+// command search, theme and settings. Ported from
+// reference/everything/src/cad/src/ui/shell.js and app.js, with the layout from
+// the parametric app's shell.ts (AGPL-3.0-only).
 
 using Bk3D.App.ThreeD;
 using Bk3D.Editor;
@@ -17,7 +17,7 @@ internal interface ITitleHost
     void ShowOptions();
     ThreeDWorkspace ThreeD { get; }
 
-    /// <summary>The title-bar menus of the workspace (File, Edit, View, Tools, Help).</summary>
+    /// <summary>The title-bar menus (File, Edit, View, Tools, Help).</summary>
     (string Label, Func<List<MenuItem>> Items)[] TitleMenus();
 
     /// <summary>The quick access buttons, left to right.</summary>

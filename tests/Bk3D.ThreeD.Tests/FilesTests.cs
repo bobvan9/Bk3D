@@ -312,11 +312,12 @@ public class FilesTests : IDisposable
     // ---- part file names ----
 
     [Fact]
-    public void AcceptsNewAndLegacyPartExtensions()
+    public void AcceptsOnlyTheBk3dPartExtension()
     {
         Assert.True(Files.IsPartFile("Gear.bk3d"));
         Assert.True(Files.IsPartFile("Gear.BK3D"));
-        Assert.True(Files.IsPartFile("Gear.parametric"));
+        Assert.False(Files.IsPartFile("Gear.step"));
+        Assert.False(Files.IsPartFile("Gear.igs"));
         Assert.False(Files.IsPartFile("Gear.txt"));
     }
 

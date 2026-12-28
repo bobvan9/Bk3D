@@ -5,7 +5,7 @@ namespace Bk3D.App.Chrome;
 
 /// <summary>
 /// The bundled UI typeface: Noto Sans SC (思源黑体, SIL OFL 1.1), one family for Chinese and
-/// Latin text on every surface. The faces ship beside the PDF web app (fonts) and are
+/// Latin text on every surface. The faces ship in the app's fonts folder and are
 /// loaded from their files so they render on machines without Noto Sans SC installed.
 /// </summary>
 internal static class UiFonts

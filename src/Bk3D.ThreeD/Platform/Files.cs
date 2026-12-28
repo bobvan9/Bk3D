@@ -108,7 +108,6 @@ public sealed record SaveChannelMessage(string Type, PartLocation? Location = nu
 public static class Files
 {
     public const string EXT = ".bk3d";
-    public const string LEGACY_EXT = ".parametric";
     /// <summary>Files that open as an imported body rather than as a part document.</summary>
     public static readonly string[] IMPORT_EXTS = { ".step", ".stp", ".igs", ".iges", ".sldprt", ".x_t", ".stl" };
     public static bool IsStepFile(string name) => name.EndsWith(".step", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".stp", StringComparison.OrdinalIgnoreCase);
@@ -119,7 +118,7 @@ public static class Files
     public static bool IsStlFile(string name) => name.EndsWith(".stl", StringComparison.OrdinalIgnoreCase);
     /// <summary>A part file's name, whatever the case of its extension.</summary>
     public static bool IsPartFile(string name) =>
-        name.EndsWith(EXT, StringComparison.OrdinalIgnoreCase) || name.EndsWith(LEGACY_EXT, StringComparison.OrdinalIgnoreCase);
+        name.EndsWith(EXT, StringComparison.OrdinalIgnoreCase);
     private const string LOCAL_DIR = "parametric-parts";
     private const string LOCAL_INDEX = "parametric:local-parts";
     private const string RECENT_KEY = "parametric:recent";
@@ -347,16 +346,8 @@ public static class Files
     {
         var dir = await OpfsDir();
         if (dir == null) throw new Exception(NO_LOCAL_STORAGE);
-        try
-        {
-            var fh = await dir.GetFileHandle($"{id}{EXT}", false);
-            return await (await fh.GetFile()).Bytes();
-        }
-        catch (Exception e) when (IsMissing(e))
-        {
-            var fh = await dir.GetFileHandle($"{id}{LEGACY_EXT}", false);
-            return Encoding.UTF8.GetBytes(await (await fh.GetFile()).Text());
-        }
+        var fh = await dir.GetFileHandle($"{id}{EXT}", false);
+        return await (await fh.GetFile()).Bytes();
     }
 
     private static async Task LocalDelete(string id)
@@ -367,19 +358,10 @@ public static class Files
         {
             await dir.RemoveEntry($"{id}{EXT}");
         }
-        catch (Exception e)
+        catch (Exception e) when (IsMissing(e))
         {
             // Only a missing file counts as already deleted. Other failures must keep
             // the part discoverable so the user can retry or download it.
-            if (!IsMissing(e)) throw;
-            try
-            {
-                await dir.RemoveEntry($"{id}{LEGACY_EXT}");
-            }
-            catch (Exception legacyError)
-            {
-                if (!IsMissing(legacyError)) throw;
-            }
         }
         WriteIndex(ReadIndex().Where(p => p.Id != id).ToList());
     }
@@ -568,7 +550,7 @@ public static class Files
         {
             await foreach (var (file, handle) in dir.Entries())
             {
-                var m = Regex.Match(file, "^(part-[A-Za-z0-9_-]+)[.](bk3d|parametric)$", RegexOptions.IgnoreCase);
+                var m = Regex.Match(file, "^(part-[A-Za-z0-9_-]+)[.](bk3d)$", RegexOptions.IgnoreCase);
                 if (!m.Success || known.Contains(m.Groups[1].Value) || !handle.IsFile) continue;
                 var f = await handle.GetFile();
                 if (f.Size == 0) continue;
@@ -681,7 +663,7 @@ public static class Files
         foreach (var e in exts) Add(e);
         foreach (var ext in exts)
         {
-            if (ext == EXT || ext == ".json") Add("application/json");
+            if (ext == EXT) Add("application/json");
             if (IsStepFile("x" + ext))
             {
                 Add("model/step");
@@ -900,7 +882,7 @@ public static class Files
     public static async Task<Action?> ClaimRecovery(string file)
     {
         var l = Locks;
-        var id = file == "recovery.json" ? "legacy" : file[RECOVERY_PREFIX.Length..^5];
+        var id = file[RECOVERY_PREFIX.Length..^5];
         if (l == null) return () => { };
         IDisposable? held;
         try
@@ -937,11 +919,10 @@ public static class Files
             {
                 await foreach (var (name, handle) in dir.Entries())
                 {
-                    // recovery.json was the single copy written before there was one per tab.
-                    var id = name == "recovery.json" ? "" : name.StartsWith(RECOVERY_PREFIX, StringComparison.Ordinal) && name.EndsWith(".json", StringComparison.Ordinal) ? name[RECOVERY_PREFIX.Length..^5] : null;
-                    if (id == null || name == OwnRecovery || !handle.IsFile) continue;
+                    var id = name.StartsWith(RECOVERY_PREFIX, StringComparison.Ordinal) && name.EndsWith(".json", StringComparison.Ordinal) ? name[RECOVERY_PREFIX.Length..^5] : null;
+                    if (id == null || id.Length == 0 || name == OwnRecovery || !handle.IsFile) continue;
                     // Without Web Locks every other copy counts as left behind.
-                    if (held != null && held.Contains($"{LOCK_PREFIX}{(id.Length > 0 ? id : "legacy")}")) continue;
+                    if (held != null && held.Contains($"{LOCK_PREFIX}{id}")) continue;
                     var f = await handle.GetFile();
                     outp.Add((name, await f.Text(), f.LastModified));
                 }

@@ -1,5 +1,5 @@
-// Per-module keyboard shortcuts shared by Options, local storage, roaming
-// and every workspace. Defaults are always valid and unique per module.
+// The 3D workspace's keyboard shortcuts, shared by Options, local storage and
+// roaming. Defaults are always valid.
 
 using System.Text.Json.Nodes;
 
@@ -17,7 +17,7 @@ internal static class ModuleShortcuts
 {
     public static readonly ModuleKind[] ConfigurableModules =
     {
-        ModuleKind.TwoD, ModuleKind.ThreeD, ModuleKind.Pdf, ModuleKind.Pic, ModuleKind.Mail, ModuleKind.Erp,
+        ModuleKind.ThreeD,
     };
 
     private static readonly ModuleShortcutAction[] AllActions =
@@ -25,13 +25,7 @@ internal static class ModuleShortcuts
         ModuleShortcutAction.Undo, ModuleShortcutAction.Redo, ModuleShortcutAction.Save, ModuleShortcutAction.SaveAs,
     };
 
-    private static readonly ModuleShortcutAction[] NoSaveAs =
-    {
-        ModuleShortcutAction.Undo, ModuleShortcutAction.Redo, ModuleShortcutAction.Save,
-    };
-
-    public static IReadOnlyList<ModuleShortcutAction> ActionsFor(ModuleKind module) =>
-        module is ModuleKind.Mail or ModuleKind.Erp ? NoSaveAs : AllActions;
+    public static IReadOnlyList<ModuleShortcutAction> ActionsFor(ModuleKind module) => AllActions;
 
     public static HotkeyGesture Default(ModuleKind module, ModuleShortcutAction action) => action switch
     {
@@ -51,16 +45,7 @@ internal static class ModuleShortcuts
         _ => "",
     };
 
-    public static string ModuleKey(ModuleKind module) => module switch
-    {
-        ModuleKind.TwoD => "2d",
-        ModuleKind.ThreeD => "3d",
-        ModuleKind.Pdf => "pdf",
-        ModuleKind.Pic => "pic",
-        ModuleKind.Mail => "mail",
-        ModuleKind.Erp => "erp",
-        _ => module.ToString(),
-    };
+    public static string ModuleKey(ModuleKind module) => "3d";
 
     public static string ActionKey(ModuleShortcutAction action) =>
         action == ModuleShortcutAction.SaveAs ? "saveAs" : action.ToString().ToLowerInvariant();
@@ -77,7 +62,7 @@ internal static class ModuleShortcuts
         return map;
     }
 
-    /// <summary>Returns a complete, valid and collision-free set for a module; bad entries fall back to defaults.</summary>
+    /// <summary>Returns a complete, valid and collision-free set for the 3D workspace; bad entries fall back to defaults.</summary>
     public static Dictionary<ModuleShortcutAction, HotkeyGesture> Normalize(
         ModuleKind module, IReadOnlyDictionary<ModuleShortcutAction, HotkeyGesture>? saved)
     {

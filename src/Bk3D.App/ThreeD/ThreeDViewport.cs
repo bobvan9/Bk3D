@@ -136,7 +136,7 @@ internal sealed class ThreeDViewport : Control
         renderer.SuperSample = 2;
         renderer.FxaaInteractive = true;
         // Frames cost 2 to 13 ms and this control's input is what they used to delay: the engine draws
-        // on its own thread and this paints the published buffer. BKCAD_THREAD=0 puts them back here.
+        // on its own thread and this paints the published buffer. BK3D_THREAD=0 puts them back here.
         renderer.StartPump();
 
         loop.Tick += (_, _) => Tick();

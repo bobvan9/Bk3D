@@ -155,7 +155,7 @@ public static class StepPmi
         var path = sourcePath;
         if (string.IsNullOrWhiteSpace(path))
         {
-            temp = Path.Combine(Path.GetTempPath(), $"bkcad-pmi-{Guid.NewGuid():N}.stp");
+            temp = Path.Combine(Path.GetTempPath(), $"bk3d-pmi-{Guid.NewGuid():N}.stp");
             File.WriteAllText(temp, stepText!, new UTF8Encoding(false));
             path = temp;
         }

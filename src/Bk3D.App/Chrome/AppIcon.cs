@@ -25,7 +25,6 @@ internal static class AppIcon
         CreateLayer("M76.039415 509.239745a9.236157 9.236157 0 0 1-4.978204-1.472277C37.294161 486.032842 0.900313 443.432127 0.095327 389.000235c-0.656699-36.828116 14.828692-72.014484 43.426885-99.055664a156.76046 156.76046 0 0 1 105.283714-42.526571h1.535829c86.853769 0 218.193614 116.002741 357.180827 238.77372a9.257341 9.257341 0 0 1-12.212487 13.833052c-131.011496-115.684983-266.429231-235.320753-346.154635-234.081498-71.845014 1.186295-131.657603 57.408223-130.619595 122.770979 0.741435 47.112873 32.834961 84.343483 62.492346 103.483088a9.257341 9.257341 0 0 1-4.988796 17.042404z", 0xFF, 0xFF, 0xFF),
     };
     private static Icon? _small;
-    private static Icon? _tray;
 
     public static Icon? Small
     {
@@ -42,25 +41,6 @@ internal static class AppIcon
                 AppLog.Warn("App icon resource could not be loaded.", ex);
             }
             return _small;
-        }
-    }
-
-    public static Icon? Tray
-    {
-        get
-        {
-            if (_tray != null) return _tray;
-            try
-            {
-                using var s = typeof(AppIcon).Assembly.GetManifestResourceStream(IconResource);
-                var size = Math.Max(16, (int)Math.Round(16 * Win32Screen.SystemScale()));
-                if (s != null) _tray = new Icon(s, new Size(size, size));
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn("Tray icon resource could not be loaded.", ex);
-            }
-            return _tray;
         }
     }
 

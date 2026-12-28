@@ -25,28 +25,22 @@ internal static class ThreeDDesktop
 
     public static string LocalStorageFilePath => Path.Combine(AppStore.Dir, "3d", "localstorage.json");
 
-    private static string LegacyLocalStorageFilePath => Path.Combine(AppStore.Dir, "threed", "localstorage.json");
-
     /// <summary>Reads the saved 3D settings by path (defaults when missing or damaged).</summary>
     public static Settings LoadThreeDSettings()
     {
         lock (SettingsGate)
         {
-            foreach (var path in new[] { LocalStorageFilePath, LegacyLocalStorageFilePath })
+            var path = LocalStorageFilePath;
+            try
             {
-                try
-                {
-                    if (!File.Exists(path)) continue;
-                    if (JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) is not JsonObject obj) continue;
-                    var text = obj["3d:settings"] is JsonValue v && v.TryGetValue<string>(out var current) ? current
-                        : obj["threed:settings"] is JsonValue legacy && legacy.TryGetValue<string>(out var old) ? old : null;
-                    if (!string.IsNullOrEmpty(text))
-                        return AppSettings.NormalizeSettings(JsonNode.Parse(text), AppSettings.Default);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-                {
-                    AppLog.Warn($"3D: settings could not be read from {path}; defaults used.", ex);
-                }
+                if (File.Exists(path) && JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) is JsonObject obj
+                    && obj["3d:settings"] is JsonValue v && v.TryGetValue<string>(out var text)
+                    && !string.IsNullOrEmpty(text))
+                    return AppSettings.NormalizeSettings(JsonNode.Parse(text), AppSettings.Default);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                AppLog.Warn($"3D: settings could not be read from {path}; defaults used.", ex);
             }
             return AppSettings.Default;
         }
@@ -59,24 +53,21 @@ internal static class ThreeDDesktop
         lock (SettingsGate)
         {
             var path = LocalStorageFilePath;
-            var source = File.Exists(path) ? path
-                : File.Exists(LegacyLocalStorageFilePath) ? LegacyLocalStorageFilePath
-                : null;
             var obj = new JsonObject();
-            if (source != null)
+            if (File.Exists(path))
             {
                 try
                 {
-                    if (JsonNode.Parse(File.ReadAllText(source, Encoding.UTF8)) is not JsonObject existing)
+                    if (JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) is not JsonObject existing)
                     {
-                        AppLog.Error($"3D: local storage {source} is not a JSON object; settings were not saved.");
+                        AppLog.Error($"3D: local storage {path} is not a JSON object; settings were not saved.");
                         return false;
                     }
                     obj = (JsonObject)existing.DeepClone();
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
                 {
-                    AppLog.Error($"3D: local storage {source} could not be read; settings were not saved.", ex);
+                    AppLog.Error($"3D: local storage {path} could not be read; settings were not saved.", ex);
                     return false;
                 }
             }
@@ -109,21 +100,8 @@ internal static class ThreeDDesktop
         if (installed) return;
         installed = true;
         StoreDir = Path.Combine(AppStore.Dir, "3d");
-        var legacyDir = Path.Combine(AppStore.Dir, "threed");
-        if (!Directory.Exists(StoreDir) && Directory.Exists(legacyDir))
-        {
-            try
-            {
-                Directory.Move(legacyDir, StoreDir);
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn($"3D: legacy folder {legacyDir} could not be moved to {StoreDir}.", ex);
-            }
-        }
         Directory.CreateDirectory(StoreDir);
         Directory.CreateDirectory(PartsDir);
-        MigrateLegacyPartFiles(PartsDir);
         installedStorage = new DesktopLocalStorage(Path.Combine(StoreDir, "localstorage.json"));
         Files.LocalStorage = installedStorage;
         Files.GetOpfsDir = () =>
@@ -142,21 +120,6 @@ internal static class ThreeDDesktop
         Files.UserAgent = "Bk3D";
     }
 
-    private static void MigrateLegacyPartFiles(string partsDir)
-    {
-        try
-        {
-            foreach (var path in Directory.EnumerateFiles(partsDir, "*" + Files.LEGACY_EXT))
-            {
-                var target = Path.ChangeExtension(path, Files.EXT);
-                if (!File.Exists(target)) File.Move(path, target);
-            }
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("3D: some legacy part files could not be renamed.", ex);
-        }
-    }
 }
 
 /// <summary>A missing file in the desktop stand-in for OPFS, worded as the browser's NotFoundError.</summary>

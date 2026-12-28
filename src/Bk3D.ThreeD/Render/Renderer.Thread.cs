@@ -18,7 +18,7 @@ namespace Bk3D.ThreeD.Render;
 
 public sealed partial class Renderer
 {
-    private static readonly bool PumpEnabled = Environment.GetEnvironmentVariable("BKCAD_THREAD") != "0";
+    private static readonly bool PumpEnabled = Environment.GetEnvironmentVariable("BK3D_THREAD") != "0";
 
     /// <summary>While the camera is animating the pump redraws on a cadence; otherwise it waits to be
     /// woken, because a settled view has no frame to produce.</summary>

@@ -40,9 +40,9 @@ public sealed partial class Renderer
     /// <summary>The triangle count under which rasterising the faces is not worth the handoff.</summary>
     private const int GpuMinTris = 8_000;
 
-    private static readonly string GpuEnv = Environment.GetEnvironmentVariable("BKCAD_GPU") ?? "";
+    private static readonly string GpuEnv = Environment.GetEnvironmentVariable("BK3D_GPU") ?? "";
 
-    /// <summary>Which backend may draw the faces. `BKCAD_GPU` = 0 forces the rasteriser, 1 the GPU,
+    /// <summary>Which backend may draw the faces. `BK3D_GPU` = 0 forces the rasteriser, 1 the GPU,
     /// and `warp` the GPU on the operating system's software rasteriser, which is how an A/B is run
     /// on a machine whose adapter is unavailable.</summary>
     public BackendMode Backend { get; set; } = GpuEnv switch
