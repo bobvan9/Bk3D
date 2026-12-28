@@ -390,7 +390,12 @@ internal sealed partial class ThreeDWorkspace : Control
             CancelReadRequests();
             CancelBuildRequest();
         }
-        if (active) ExitModes(); else DisposePanel(win);
+        if (active) ExitModes();
+        else
+        {
+            DisposePanel(win);
+            win.Section = null;
+        }
         ResetAssemblyState(win, assembly);
         win.Location = loc;
         win.SourcePath = sourcePath;

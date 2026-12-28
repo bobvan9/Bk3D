@@ -601,13 +601,12 @@ internal sealed class SectionPanel : PropertyPanel
     private bool _flip;
     private string _basePlane = "front";
     private CustomPlane? _custom;
-    private readonly SectionPlane? _originalSection;
 
     public SectionPanel(ThreeDWorkspace app)
     {
         this.app = app;
         Icon = "sectionView";
-        _originalSection = app.Renderer.Section;
+        Confirm = false;
         if (app.Renderer.Section is SectionPlane cur)
         {
             _custom = new CustomPlane(cur.Normal, cur.Offset, Loc.T("Current"));
@@ -709,16 +708,10 @@ internal sealed class SectionPanel : PropertyPanel
                 plane,
                 offsetField,
                 PanelKit.Check("Flip side", _flip, v => { _flip = v; Apply(); }),
-                new PmParaNode("Select a plane or planar face before starting to cut along it. Press OK to keep the section active; run Section View again to turn it off."),
+                new PmParaNode("Starts from the selected plane or face; choose a base plane and offset here. The section stays active while you use other commands; run Section View again to turn it off."),
             }),
         };
     }
 
     public override bool Ok() => true;
-
-    public override void Cancel()
-    {
-        app.Renderer.Section = _originalSection;
-        app.SyncSectionState();
-    }
 }

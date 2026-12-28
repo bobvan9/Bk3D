@@ -356,15 +356,16 @@ internal sealed partial class ThreeDWorkspace
         Cmd("sectionView", "Section View", () =>
         {
             var r = _viewport.Renderer;
-            if (r.Section != null && _panel is not SectionPanel)
+            if (r.Section != null)
             {
+                if (_panel is SectionPanel) ClosePanel(false);
                 r.Section = null;
                 SyncSectionState();
                 r.RequestRender();
                 return;
             }
             OpenPanel(new SectionPanel(this));
-        }, "sectionView", null, "Show the part cut by a plane.", "cut clip", enabled: In3d, isChecked: () => _viewport.Renderer.Section != null);
+        }, "sectionView", null, "Show or hide the section cut. The section stays active while you use other commands.", "cut clip", enabled: In3d, isChecked: () => _viewport.Renderer.Section != null);
 
         // ---- view ----
         Cmd("zoomFit", "Zoom to Fit", () => _viewport.ZoomToFit(), "zoomFit", "F");

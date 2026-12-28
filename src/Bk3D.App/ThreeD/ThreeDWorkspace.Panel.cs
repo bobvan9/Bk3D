@@ -238,7 +238,15 @@ internal sealed partial class ThreeDWorkspace
         Invalidate();
     }
 
-    internal void ExitModes() => DisposePanel(_active);
+    internal void ExitModes()
+    {
+        DisposePanel(_active);
+        if (_viewport.Renderer.Section != null)
+        {
+            _viewport.Renderer.Section = null;
+            SyncSectionState();
+        }
+    }
 
     internal void InsertFeature(Feature f) => InsertFeature(_active, f);
 

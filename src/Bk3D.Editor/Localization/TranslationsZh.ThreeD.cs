@@ -119,7 +119,7 @@ public static partial class TranslationsZh
         m["Height (Z)"] = "高度 (Z)";
         m["Weight"] = "重量";
         m["Select a material to calculate the weight."] = "选择材质后计算重量。";
-        m["Show the part cut by a plane."] = "显示被平面剖切的零件。";
+        m["Show or hide the section cut. The section stays active while you use other commands."] = "显示或隐藏平面剖切。剖面会保持开启，可继续使用其他命令。";
         m["Look straight at the selected plane or planar face."] = "正对所选基准面或平面面。";
 
         // Window chrome, menus and HUD.
@@ -323,7 +323,7 @@ public static partial class TranslationsZh
         m["Section Edge ({0})  Length {1}"] = "剖面边 ({0})  长度 {1}";
         m["Section Vertex  {0}"] = "剖面顶点  {0}";
         m["Section geometry"] = "剖面几何";
-        m["Select a plane or planar face before starting to cut along it. Press OK to keep the section active; run Section View again to turn it off."] = "请先选择基准面或平面面，再沿其剖切。按“确定”保留剖面；再次运行“剖面视图”可将其关闭。";
+        m["Starts from the selected plane or face; choose a base plane and offset here. The section stays active while you use other commands; run Section View again to turn it off."] = "默认沿选中的基准面或平面面剖切，也可在此选择基准面并调整偏移。剖面会保持开启，可继续使用其他命令；再次运行“剖面视图”可将其关闭。";
         m["Select a plane or planar face first."] = "请先选择基准面或平面面。";
         m["Select in the graphics area"] = "在图形区中选择";
         m["not a valid value"] = "值无效";
