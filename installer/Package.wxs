@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="Bk3D"
+           Manufacturer="Bk3D contributors"
+           Version="$(var.Bk3DVersion)"
+           UpgradeCode="8D7B279B-C633-4303-B508-29AB12FBA030"
+           Scope="perMachine"
+           Language="2052"
+           Codepage="936"
+           InstallerVersion="500">
+
+    <SummaryInformation Description="Bk3D $(var.Bk3DVersion) 安装程序" Codepage="936" />
+    <!-- perMachine with ALLUSERS=1 marks the package as requiring elevation: Windows Installer
+         raises the standard UAC prompt when the installer starts (or asks for administrator
+         credentials from a standard user) and the Install button carries the shield. Do not add
+         a launch condition on the Privileged property: that is not UAC-compliant and would block
+         the standard elevation flow instead of letting Windows prompt. -->
+    <Property Id="MSIDEPLOYMENTCOMPLIANT" Value="1" />
+    <!-- Windows Installer compares only the first three ProductVersion fields (1.0.5.1 equals
+         1.0.5.0), so same-band packages take AllowSameVersionUpgrades to still remove the old
+         installation before installing this one. Removing the old product after InstallInitialize
+         keeps it inside the new installation transaction, so a failed upgrade rolls the old
+         product back instead of leaving it uninstalled. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="已安装更新版本的 Bk3D，请先在“应用和功能”中卸载后再安装。" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
+
+    <Icon Id="Bk3D.ico" SourceFile="..\src\Bk3D.App\Resources\bk3d.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Bk3D.ico" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/bobvan9/Bk3D" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/bobvan9/Bk3D" />
+
+    <!-- Default the install folder to the directory used by a previous installation. -->
+    <Property Id="INSTALLFOLDER" Secure="yes">
+      <RegistrySearch Id="InstallDirFromRegistry" Root="HKLM" Key="Software\Bk3D" Name="InstallDir" Type="raw" Bitness="always64" />
+    </Property>
+    <!-- An INSTALLFOLDER passed on the msiexec command line wins over the search above. -->
+    <SetProperty Id="CMDLINE_INSTALLFOLDER" Value="[INSTALLFOLDER]" Before="AppSearch" Sequence="both" />
+    <SetProperty Id="INSTALLFOLDER" Value="[CMDLINE_INSTALLFOLDER]" After="AppSearch" Sequence="both" Condition="CMDLINE_INSTALLFOLDER" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+
+    <!-- Kill a running Bk3D instance before InstallValidate so an upgrade does not fall into the
+         Restart Manager "files in use" prompt. -->
+    <CustomAction Id="TerminateRunningBk3D" Directory="SystemFolder"
+                  ExeCommand="[SystemFolder]taskkill.exe /F /IM Bk3D.exe" Execute="immediate" Return="ignore" />
+    <!-- An aborted install can leave a stale Config.Msi rollback folder on the install volume or
+         the system drive whose permissions Windows Installer can no longer update; a later repair
+         then fails with error 1926 ("could not set file security for ...Config.Msi\*.rbf").
+         Immediate custom actions run before the install transaction touches the disk, so remove
+         any leftover rollback store (taking ownership and resetting its ACL first) and let
+         Windows Installer recreate a clean one. -->
+    <CustomAction Id="CleanStaleConfigMsiInstall" Directory="SystemFolder"
+                  ExeCommand="[SystemFolder]cmd.exe /c for %p in (&quot;[INSTALLFOLDER]&quot;) do @if exist &quot;%~dp\Config.Msi&quot; (takeown /f &quot;%~dp\Config.Msi&quot; /r /a /d y &gt;nul 2&gt;&amp;1 &amp; icacls &quot;%~dp\Config.Msi&quot; /grant *S-1-5-32-544:F *S-1-5-18:F /t /c &gt;nul 2&gt;&amp;1 &amp; rd /s /q &quot;%~dp\Config.Msi&quot;)"
+                  Execute="immediate" Return="ignore" />
+    <CustomAction Id="CleanStaleConfigMsiSystem" Directory="SystemFolder"
+                  ExeCommand="[SystemFolder]cmd.exe /c if exist &quot;%SystemDrive%\Config.Msi&quot; (takeown /f &quot;%SystemDrive%\Config.Msi&quot; /r /a /d y &gt;nul 2&gt;&amp;1 &amp; icacls &quot;%SystemDrive%\Config.Msi&quot; /grant *S-1-5-32-544:F *S-1-5-18:F /t /c &gt;nul 2&gt;&amp;1 &amp; rd /s /q &quot;%SystemDrive%\Config.Msi&quot;)"
+                  Execute="immediate" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="TerminateRunningBk3D" Before="InstallValidate" />
+      <Custom Action="CleanStaleConfigMsiInstall" After="TerminateRunningBk3D" />
+      <Custom Action="CleanStaleConfigMsiSystem" After="CleanStaleConfigMsiInstall" />
+    </InstallExecuteSequence>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Bk3D">
+        <Directory Id="IconsFolder" Name="icons" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ProgramMenuDir" Name="Bk3D">
+        <Component Id="StartMenuShortcut" Guid="*">
+          <Shortcut Id="StartMenuLink" Name="Bk3D" Description="Bk3D 3D 查看与测量"
+                    Target="[INSTALLFOLDER]Bk3D.exe" WorkingDirectory="INSTALLFOLDER" Icon="Bk3D.ico" />
+          <RegistryValue Root="HKLM" Key="Software\Bk3D" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="*">
+        <Shortcut Id="DesktopLink" Name="Bk3D" Description="Bk3D 3D 查看与测量"
+                  Target="[INSTALLFOLDER]Bk3D.exe" WorkingDirectory="INSTALLFOLDER" Icon="Bk3D.ico" />
+        <RegistryValue Root="HKLM" Key="Software\Bk3D" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <!-- Registers Bk3D only as an Open with / Default apps candidate. Never write a default
+         value on Software\Classes\.<ext>: that binds Bk3D as the default handler without
+         the user asking for it. -->
+    <Component Id="FileAssociations" Guid="*">
+      <RegistryValue Root="HKLM" Key="Software\Bk3D" Name="FileAssociations" Type="integer" Value="1" KeyPath="yes" />
+      <RegistryValue Root="HKLM" Key="Software\Bk3D" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" />
+
+      <RegistryValue Root="HKLM" Key="Software\Classes\.step\OpenWithProgids" Name="Bk3D.STEP" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.STEP" Type="string" Value="Bk3D STEP 模型" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.STEP\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]icons\step.ico&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.STEP\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]Bk3D.exe&quot; &quot;%1&quot;" />
+
+      <RegistryValue Root="HKLM" Key="Software\Classes\.stp\OpenWithProgids" Name="Bk3D.STP" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.STP" Type="string" Value="Bk3D STP 模型" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.STP\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]icons\stp.ico&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.STP\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]Bk3D.exe&quot; &quot;%1&quot;" />
+
+      <RegistryValue Root="HKLM" Key="Software\Classes\.iges\OpenWithProgids" Name="Bk3D.IGES" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.IGES" Type="string" Value="Bk3D IGES 模型" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.IGES\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]icons\iges.ico&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.IGES\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]Bk3D.exe&quot; &quot;%1&quot;" />
+
+      <RegistryValue Root="HKLM" Key="Software\Classes\.igs\OpenWithProgids" Name="Bk3D.IGS" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.IGS" Type="string" Value="Bk3D IGS 模型" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.IGS\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]icons\igs.ico&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.IGS\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]Bk3D.exe&quot; &quot;%1&quot;" />
+
+      <RegistryValue Root="HKLM" Key="Software\Classes\.sldprt\OpenWithProgids" Name="Bk3D.SLDPRT" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.SLDPRT" Type="string" Value="Bk3D SolidWorks 零件" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.SLDPRT\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]icons\sldprt.ico&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.SLDPRT\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]Bk3D.exe&quot; &quot;%1&quot;" />
+
+      <RegistryValue Root="HKLM" Key="Software\Classes\.x_t\OpenWithProgids" Name="Bk3D.XT" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.XT" Type="string" Value="Bk3D Parasolid 模型" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.XT\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]icons\xt.ico&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.XT\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]Bk3D.exe&quot; &quot;%1&quot;" />
+
+      <RegistryValue Root="HKLM" Key="Software\Classes\.stl\OpenWithProgids" Name="Bk3D.STL" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.STL" Type="string" Value="Bk3D STL 模型" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.STL\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]icons\stl.ico&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.STL\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]Bk3D.exe&quot; &quot;%1&quot;" />
+
+      <RegistryValue Root="HKLM" Key="Software\Classes\.bk3d\OpenWithProgids" Name="Bk3D.BK3D" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.BK3D" Type="string" Value="Bk3D 3D 零件" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.BK3D\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]icons\bk3d.ico&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\Bk3D.BK3D\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]Bk3D.exe&quot; &quot;%1&quot;" />
+
+      <RegistryValue Root="HKLM" Key="Software\RegisteredApplications" Name="Bk3D" Type="string" Value="Software\Bk3D\Capabilities" />
+      <RegistryValue Root="HKLM" Key="Software\Bk3D\Capabilities" Name="ApplicationName" Type="string" Value="Bk3D" />
+      <RegistryValue Root="HKLM" Key="Software\Bk3D\Capabilities" Name="ApplicationDescription" Type="string" Value="Bk3D 3D 查看与测量" />
+      <RegistryValue Root="HKLM" Key="Software\Bk3D\Capabilities" Name="ApplicationIcon" Type="string" Value="&quot;[INSTALLFOLDER]Bk3D.exe&quot;,0" />
+      <RegistryValue Root="HKLM" Key="Software\Bk3D\Capabilities\FileAssociations" Name=".step" Type="string" Value="Bk3D.STEP" />
+      <RegistryValue Root="HKLM" Key="Software\Bk3D\Capabilities\FileAssociations" Name=".stp" Type="string" Value="Bk3D.STP" />
+      <RegistryValue Root="HKLM" Key="Software\Bk3D\Capabilities\FileAssociations" Name=".igs" Type="string" Value="Bk3D.IGS" />
+      <RegistryValue Root="HKLM" Key="Software\Bk3D\Capabilities\FileAssociations" Name=".iges" Type="string" Value="Bk3D.IGES" />
+      <RegistryValue Root="HKLM" Key="Software\Bk3D\Capabilities\FileAssociations" Name=".sldprt" Type="string" Value="Bk3D.SLDPRT" />
+      <RegistryValue Root="HKLM" Key="Software\Bk3D\Capabilities\FileAssociations" Name=".x_t" Type="string" Value="Bk3D.XT" />
+      <RegistryValue Root="HKLM" Key="Software\Bk3D\Capabilities\FileAssociations" Name=".stl" Type="string" Value="Bk3D.STL" />
+      <RegistryValue Root="HKLM" Key="Software\Bk3D\Capabilities\FileAssociations" Name=".bk3d" Type="string" Value="Bk3D.BK3D" />
+    </Component>
+
+    <Feature Id="Main" Title="Bk3D" Description="Bk3D 主程序（3D 查看与测量）。"
+             Display="expand" Level="1" AllowAbsent="no" AllowAdvertise="no" ConfigurableDirectory="INSTALLFOLDER">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="FileAssociations" />
+    </Feature>
+
+    <ui:WixUI Id="BkUI_FeatureTree" InstallDirectory="INSTALLFOLDER" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+  </Package>
+
+  <Fragment>
+    <!-- AppFiles is generated by GenerateAppFiles.ps1: one component per directory of the
+         publish output (plus the icons folder and the generated directory tree). -->
+  </Fragment>
+</Wix>
