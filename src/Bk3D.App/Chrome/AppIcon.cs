@@ -1,3 +1,5 @@
+using System.Drawing.Imaging;
+
 namespace Bk3D.App.Chrome;
 
 internal static class AppIcon
@@ -25,6 +27,9 @@ internal static class AppIcon
         CreateLayer("M76.039415 509.239745a9.236157 9.236157 0 0 1-4.978204-1.472277C37.294161 486.032842 0.900313 443.432127 0.095327 389.000235c-0.656699-36.828116 14.828692-72.014484 43.426885-99.055664a156.76046 156.76046 0 0 1 105.283714-42.526571h1.535829c86.853769 0 218.193614 116.002741 357.180827 238.77372a9.257341 9.257341 0 0 1-12.212487 13.833052c-131.011496-115.684983-266.429231-235.320753-346.154635-234.081498-71.845014 1.186295-131.657603 57.408223-130.619595 122.770979 0.741435 47.112873 32.834961 84.343483 62.492346 103.483088a9.257341 9.257341 0 0 1-4.988796 17.042404z", 0xFF, 0xFF, 0xFF),
     };
     private static Icon? _small;
+    private static Icon? _traySmall;
+    private static readonly Color TrayDarkPurple = Color.FromArgb(0x6D, 0x28, 0xD9);
+    private static readonly Color TrayLightPurple = Color.FromArgb(0xA7, 0x8B, 0xFA);
 
     public static Icon? Small
     {
@@ -42,6 +47,61 @@ internal static class AppIcon
             }
             return _small;
         }
+    }
+
+    /// <summary>Purple variant of the clover used only in the notification area.</summary>
+    public static Icon? TraySmall
+    {
+        get
+        {
+            if (_traySmall != null) return _traySmall;
+            try
+            {
+                using var s = typeof(AppIcon).Assembly.GetManifestResourceStream(IconResource);
+                if (s != null) _traySmall = CreateTrayIcon(s);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("Tray icon resource could not be loaded.", ex);
+            }
+            return _traySmall;
+        }
+    }
+
+    private static Icon CreateTrayIcon(Stream stream)
+    {
+        using var sourceIcon = new Icon(stream, new Size(48, 48));
+        using var source = sourceIcon.ToBitmap();
+        using var recolored = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
+        for (var y = 0; y < source.Height; y++)
+        {
+            for (var x = 0; x < source.Width; x++)
+                recolored.SetPixel(x, y, RecolorTrayPixel(source.GetPixel(x, y)));
+        }
+        return Icon.FromHandle(recolored.GetHicon());
+    }
+
+    private static Color RecolorTrayPixel(Color c)
+    {
+        if (c.A == 0 || c.G <= c.R || c.G <= c.B) return c;
+        var dark = MapGreenToPurple(c, 0x21, 0x92, 0x1F, TrayDarkPurple, out var darkError);
+        var light = MapGreenToPurple(c, 0x90, 0xD6, 0x65, TrayLightPurple, out var lightError);
+        return darkError <= lightError ? dark : light;
+    }
+
+    private static Color MapGreenToPurple(Color c, int baseR, int baseG, int baseB, Color target, out double error)
+    {
+        double dr = baseR - 255.0, dg = baseG - 255.0, db = baseB - 255.0;
+        double pr = c.R - 255.0, pg = c.G - 255.0, pb = c.B - 255.0;
+        var t = Math.Clamp((pr * dr + pg * dg + pb * db) / (dr * dr + dg * dg + db * db), 0.0, 1.0);
+        var er = pr - t * dr;
+        var eg = pg - t * dg;
+        var eb = pb - t * db;
+        error = er * er + eg * eg + eb * eb;
+        return Color.FromArgb(c.A,
+            (int)Math.Round(255.0 + t * (target.R - 255.0)),
+            (int)Math.Round(255.0 + t * (target.G - 255.0)),
+            (int)Math.Round(255.0 + t * (target.B - 255.0)));
     }
 
     /// <summary>Draws the Bk3D green clover mark from the original SVG paths.</summary>

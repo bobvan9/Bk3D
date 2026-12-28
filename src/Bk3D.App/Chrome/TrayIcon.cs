@@ -196,7 +196,7 @@ internal sealed class TrayIcon : IDisposable
         _onCheckUpdates = onCheckUpdates;
         _onExit = onExit;
         _window = new TrayWindow { LeftClick = _onShow, RightClick = ShowMenu, TaskbarCreated = () => AddIcon() };
-        _hIcon = AppIcon.Small?.Handle ?? IntPtr.Zero;
+        _hIcon = AppIcon.TraySmall?.Handle ?? AppIcon.Small?.Handle ?? IntPtr.Zero;
         AddIcon();
     }
 
