@@ -433,6 +433,10 @@ internal sealed partial class ThreeDWorkspace
         // ---- help ----
         Cmd("shortcuts", "Keyboard Shortcuts", ShowShortcuts, "keyboard", "Shift+?");
         Cmd("shortcutsF1", "Keyboard Shortcuts", ShowShortcuts, null, "F1", hidden: true);
+        Cmd("checkUpdates", "Check for updates...", () =>
+        {
+            if (_host.HostForm is { IsDisposed: false } owner) _ = UpdateService.CheckNowAsync(owner);
+        }, "info", null, null, "update version");
         Cmd("about", "About 3D", ShowAbout, "info");
         ApplyCommandShortcuts();
     }

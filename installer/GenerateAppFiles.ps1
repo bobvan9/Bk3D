@@ -75,7 +75,7 @@ if (-not [string]::IsNullOrEmpty($outputDir) -and -not (Test-Path -LiteralPath $
 # The engine folders are packaged separately and independently versioned; root
 # engine files are leftovers of older publish layouts. Culture folders other
 # than Simplified / Traditional Chinese are not shipped with the installer.
-$excludedTopDirs = @()
+$excludedTopDirs = @('Update')
 $excludedCultureDirs = @('cs', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'pl', 'pt-BR', 'ru', 'tr')
 $excludedRootPatterns = @()
 

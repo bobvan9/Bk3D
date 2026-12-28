@@ -32,6 +32,7 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
     private readonly ThreeDWorkspace _threeD;
     private ThemeMode _themePref;
     private string? _startupPath;
+    private bool _closeConfirmed;
 
     internal int WindowColorIndex { get; set; }
 
@@ -69,6 +70,10 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
                 _startupPath = null;
                 _ = _threeD.OpenFileAsync(path);
             }
+        };
+        Shown += (_, _) =>
+        {
+            if (!IsDisposed) _ = UpdateService.OnStartupAsync(this);
         };
         EnableFileDrop();
     }
@@ -135,7 +140,36 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
     public void CloseDetachedSilently()
     {
         if (IsDisposed) return;
+        _closeConfirmed = true;
         Close();
+    }
+
+    /// <summary>Closes the window as part of exiting the app.</summary>
+    internal void CloseForExit()
+    {
+        if (IsDisposed) return;
+        _closeConfirmed = true;
+        Close();
+    }
+
+    internal bool HasUnsavedWork => _threeD.HasUnsavedWork;
+
+    /// <summary>Closing the last window puts it away to the tray icon instead of exiting.</summary>
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_closeConfirmed && AppWindows.Current is { WindowCount: <= 1 })
+        {
+            e.Cancel = true;
+            HideToTray();
+            return;
+        }
+        base.OnFormClosing(e);
+    }
+
+    private void HideToTray()
+    {
+        Hide();
+        AppWindows.Current?.ShowTrayHintOnce();
     }
 
     public void SetThemeMode(ThemeMode mode)

@@ -15,6 +15,7 @@ public static partial class TranslationsZh
         AddChrome(m);
         AddDialogs(m);
         AddApp(m);
+        AddUpdate(m);
         AddThreeD(m);
         return m;
     }

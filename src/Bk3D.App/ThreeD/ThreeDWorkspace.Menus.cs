@@ -110,6 +110,7 @@ internal sealed partial class ThreeDWorkspace
             ("Help", () => new List<MenuItem>
             {
                 M("shortcuts"),
+                M("checkUpdates"),
                 Sep(), M("about"),
             }),
         };

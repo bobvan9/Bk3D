@@ -5,21 +5,24 @@
 // existing window (or brings forward the tab already showing it) and exits.
 
 using System.Runtime.InteropServices;
+using Bk3D.App.Chrome;
 
 namespace Bk3D.App;
 
 static class Program
 {
     [STAThread]
-    static void Main(string[] args)
+    static int Main(string[] args)
     {
         AppLog.Install();
+        if (TryUpdateNotice(args, out var noticeVersion))
+            return UpdateNoticeHost.Run(noticeVersion);
         using var guard = SingleInstance.Acquire();
         if (guard == null)
         {
             AppLog.Info($"Second launch: forwarding {AppLog.FormatArgs(args)}");
             SingleInstance.Forward(args);
-            return;
+            return 0;
         }
         AppLog.Info($"Bk3D {AppInfo.VersionText} starting (pid {Environment.ProcessId}, {RuntimeInformation.OSDescription}); args: {AppLog.FormatArgs(args)}");
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
@@ -38,6 +41,23 @@ static class Program
         guard.Listen(windows.OnSecondLaunch);
         app.Run();
         AppLog.Info("Bk3D exited.");
+        return 0;
+    }
+
+    private static bool TryUpdateNotice(string[] args, out string version)
+    {
+        version = "";
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (!string.Equals(args[i].Trim(), "--update-notice", StringComparison.OrdinalIgnoreCase)) continue;
+            if (i + 1 < args.Length)
+            {
+                var next = args[i + 1].Trim().Trim('"');
+                if (!next.StartsWith("--", StringComparison.Ordinal)) version = next;
+            }
+            return true;
+        }
+        return false;
     }
 
     internal static string? ResolveStartup(string[] args)

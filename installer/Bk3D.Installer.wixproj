@@ -1,9 +1,13 @@
 <Project Sdk="WixToolset.Sdk/6.0.2">
+  <Import Project="..\src\Bk3D.UpdateHost\UpdateEngineVersion.props" />
   <PropertyGroup>
-    <Bk3DVersion>1.0.0.2</Bk3DVersion>
+    <Bk3DVersion>1.0.0.3</Bk3DVersion>
     <Bk3DPublishDir Condition="'$(Bk3DPublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish\win-x64</Bk3DPublishDir>
+    <UpdateEnginePublishDir>$(Bk3DPublishDir)\Update</UpdateEnginePublishDir>
+    <SetupCaProject>$(MSBuildThisFileDirectory)SetupCa\Bk3D.SetupCa.csproj</SetupCaProject>
+    <SetupCaPath>$(MSBuildThisFileDirectory)SetupCa\bin\x64\$(Configuration)\net48\Bk3D.SetupCa.CA.dll</SetupCaPath>
     <OutputName>Bk3D-$(Bk3DVersion)-win-x64-setup</OutputName>
-    <DefineConstants>Bk3DVersion=$(Bk3DVersion);Bk3DPublishDir=$(Bk3DPublishDir)</DefineConstants>
+    <DefineConstants>Bk3DVersion=$(Bk3DVersion);Bk3DPublishDir=$(Bk3DPublishDir);UpdateEngineVersion=$(UpdateEngineVersion);UpdateEnginePublishDir=$(UpdateEnginePublishDir);SetupCaPath=$(SetupCaPath)</DefineConstants>
     <Cultures>zh-CN</Cultures>
     <InstallerPlatform>x64</InstallerPlatform>
     <SuppressIces>ICE38;ICE43;ICE57;ICE60;ICE64;ICE91</SuppressIces>
@@ -17,6 +21,22 @@
        two registry items for every component under Installer\UserData\...\Components, which
        bloated the registry footprint to thousands of entries. Generate the fragment before
        the package is compiled. -->
+  <!-- The update service is an independently versioned component in its own Update subfolder.
+       It is published as a single-file self-contained LocalSystem service host so the app and
+       the installer can hand off silent updates to it without changing the app layout. -->
+  <Target Name="PublishUpdateHost" BeforeTargets="BeforeBuild">
+    <RemoveDir Directories="$(UpdateEnginePublishDir)" />
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\src\Bk3D.UpdateHost\Bk3D.UpdateHost.csproj"
+             Targets="Restore;Publish"
+             Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;SelfContained=true;DebugType=None;DebugSymbols=false;PublishSingleFile=true;EnableCompressionInSingleFile=true;IncludeNativeLibrariesForSelfExtract=false;PublishDir=$(UpdateEnginePublishDir)\" />
+  </Target>
+  <!-- Managed custom action host for the update service lifecycle and app relaunch. -->
+  <Target Name="BuildSetupCa" BeforeTargets="BeforeBuild">
+    <!-- Built with its own dotnet build: running Restore and Build as MSBuild tasks inside this
+         build reuses a project evaluation from before restore, so the reference-assembly targets
+         of Microsoft.NETFramework.ReferenceAssemblies are missing on a clean checkout (MSB3644). -->
+    <Exec Command="dotnet build &quot;$(SetupCaProject)&quot; -c $(Configuration) -p:Platform=x64 --nologo" />
+  </Target>
   <Target Name="GenerateAppFiles" BeforeTargets="BeforeBuild">
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)GenerateAppFiles.ps1&quot; -PublishDir &quot;$(Bk3DPublishDir)&quot; -Output &quot;$(IntermediateOutputPath)AppFiles.generated.wxs&quot;" />
     <ItemGroup>

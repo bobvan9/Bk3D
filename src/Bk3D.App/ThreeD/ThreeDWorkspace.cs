@@ -244,6 +244,7 @@ internal sealed partial class ThreeDWorkspace : Control
 
     internal bool Ready => _activated;
     internal bool Dirty => _session.Dirty;
+    internal bool HasUnsavedWork => _windows.Any(w => w.Session.Dirty);
     internal bool HasLocation => _location != null;
     internal string DocName => _session.DocName;
     internal string? CurrentPath => _location is { IsFile: true } loc ? loc.Path : null;

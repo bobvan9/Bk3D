@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="UpdateEngineVersion.props" />
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Bk3D.UpdateHost</AssemblyName>
+    <RootNamespace>Bk3D.UpdateHost</RootNamespace>
+    <Version>$(UpdateEngineVersion)</Version>
+    <AssemblyVersion>$(UpdateEngineVersion)</AssemblyVersion>
+    <FileVersion>$(UpdateEngineVersion)</FileVersion>
+    <InformationalVersion>$(UpdateEngineVersion)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>Bk3D</Product>
+    <AssemblyTitle>Bk3D Update Host</AssemblyTitle>
+    <Company>Bk3D contributors</Company>
+    <Copyright>Copyright © 2026 Bk3D contributors</Copyright>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Bk3D.Update\Bk3D.Update.csproj" />
+  </ItemGroup>
+
+
+</Project>

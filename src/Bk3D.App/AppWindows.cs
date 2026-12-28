@@ -13,7 +13,11 @@ internal sealed class AppWindows : IDisposable
     private readonly System.Windows.Application _app;
     private readonly Control _marshal;
     private readonly List<MainWindow> _forms = new();
+    private readonly TrayIcon? _tray;
     private MainWindow? _lastActive;
+    private bool _hintShown;
+    private bool _exiting;
+    private bool _updateExit;
     private bool _disposed;
 
     public AppWindows(System.Windows.Application app)
@@ -23,6 +27,15 @@ internal sealed class AppWindows : IDisposable
         Current = this;
         _marshal = new Control();
         _ = _marshal.Handle;
+        try
+        {
+            _tray = new TrayIcon(ShowLast, CheckUpdatesFromTray, ExitAll);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Tray icon could not be created.", ex);
+        }
+        UpdateService.StartAutoUpdater(HasUnsavedWork, ShowUpdateNotice, RequestExitForUpdate);
     }
 
     /// <summary>The running app's window manager; null in tests that host a window on their own.</summary>
@@ -30,7 +43,7 @@ internal sealed class AppWindows : IDisposable
 
     public int WindowCount => _forms.Count;
 
-    public bool KeepRunning => _forms.Count > 0;
+    public bool KeepRunning => !_updateExit && _forms.Count > 0;
 
     public void Start(string[] args) => OpenWindow(Program.ResolveStartup(args));
 
@@ -158,7 +171,7 @@ internal sealed class AppWindows : IDisposable
         AppLog.Info($"Window closed ({_forms.Count} left).");
         if (ReferenceEquals(_lastActive, form)) _lastActive = _forms.LastOrDefault();
         RefreshWindowColors();
-        if (_forms.Count == 0) _app.Shutdown();
+        if (_forms.Count == 0) ExitThread();
     }
 
     private void ShowLast()
@@ -174,20 +187,132 @@ internal sealed class AppWindows : IDisposable
         OpenWindow();
     }
 
-    /// <summary>Switches the UI language for every window.</summary>
+    private void CheckUpdatesFromTray()
+    {
+        var target = _lastActive is { IsDisposed: false } active
+            ? active
+            : _forms.LastOrDefault(f => !f.IsDisposed);
+        if (target == null) target = OpenWindow();
+        else target.RestoreWindow();
+        _ = UpdateService.CheckNowAsync(target);
+    }
+
+    /// <summary>Switches the UI language for every window and the tray menu.</summary>
     public void SetLanguage(Lang lang)
     {
         AppStore.SaveLanguage(lang);
-        if (lang == Loc.Current) return;
+        if (lang == Loc.Current)
+        {
+            _tray?.ApplyLanguage();
+            return;
+        }
         Loc.Set(lang);
+        _tray?.ApplyLanguage();
         foreach (var form in _forms.ToArray())
             if (!form.IsDisposed) form.RefreshLanguage();
+    }
+
+    /// <summary>The balloon note shown once per run when the first window hides.</summary>
+    public void ShowTrayHintOnce()
+    {
+        if (_hintShown) return;
+        _hintShown = true;
+        _tray?.ShowHint();
+    }
+
+    /// <summary>Closes every window and ends the app from the tray's Exit action.</summary>
+    public void ExitAll()
+    {
+        if (_exiting) return;
+        _exiting = true;
+        AppLog.Info("Exit requested.");
+        var forms = _forms.ToArray();
+        foreach (var form in forms)
+            if (!form.IsDisposed) form.CloseForExit();
+        if (forms.Length == 0) ExitThread();
+    }
+
+    private bool HasUnsavedWork()
+    {
+        var unsaved = false;
+        RunOnUi(() => unsaved = _forms.Any(f => !f.IsDisposed && f.HasUnsavedWork));
+        return unsaved;
+    }
+
+    /// <summary>Shows the countdown notice before an automatic update installs; blocks until it finishes.</summary>
+    private bool ShowUpdateNotice(string version)
+    {
+        var shown = false;
+        RunOnUi(() =>
+        {
+            if (_disposed || _updateExit) return;
+            var owner = _lastActive is { IsDisposed: false, Visible: true } active
+                ? active
+                : _forms.LastOrDefault(f => !f.IsDisposed && f.Visible);
+            AppLog.Info($"Showing update notice for Bk3D {version}.");
+            using var dialog = UpdateNoticeDialog.For(version);
+            if (owner != null) dialog.ShowDialog(owner);
+            else dialog.ShowDialog();
+            shown = dialog.ResultValue == "ok";
+        });
+        return shown;
+    }
+
+    /// <summary>Closes the app cleanly after the update notice and installer launch.</summary>
+    private void RequestExitForUpdate()
+    {
+        try
+        {
+            if (_marshal.InvokeRequired) _marshal.BeginInvoke((Action)ExitForUpdateOnUi);
+            else ExitForUpdateOnUi();
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            AppLog.Warn("Could not close Bk3D for the update.", ex);
+        }
+    }
+
+    private void ExitForUpdateOnUi()
+    {
+        if (_disposed || _updateExit) return;
+        _exiting = true;
+        _updateExit = true;
+        AppLog.Info("Exiting for the installer; Bk3D will start again after installation.");
+        var forms = _forms.ToArray();
+        foreach (var form in forms)
+            if (!form.IsDisposed) form.CloseForExit();
+        if (forms.Length == 0)
+        {
+            try { _app.Dispatcher.BeginInvoke(new Action(ExitThread)); }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    private void RunOnUi(Action action)
+    {
+        try
+        {
+            if (_marshal.InvokeRequired) _marshal.Invoke(action);
+            else action();
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            // The window manager is shutting down.
+        }
+    }
+
+    private void ExitThread()
+    {
+        try { _app.Shutdown(); }
+        catch (InvalidOperationException) { }
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        UpdateService.StopAutoUpdater();
+        _tray?.Dispose();
         if (ReferenceEquals(Current, this)) Current = null;
         _marshal.Dispose();
     }

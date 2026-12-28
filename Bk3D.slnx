@@ -4,6 +4,8 @@
     <Project Path="src/Bk3D.Core/Bk3D.Core.csproj" />
     <Project Path="src/Bk3D.Editor/Bk3D.Editor.csproj" />
     <Project Path="src/Bk3D.ThreeD/Bk3D.ThreeD.csproj" />
+    <Project Path="src/Bk3D.Update/Bk3D.Update.csproj" />
+    <Project Path="src/Bk3D.UpdateHost/Bk3D.UpdateHost.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Bk3D.ThreeD.Tests/Bk3D.ThreeD.Tests.csproj" />

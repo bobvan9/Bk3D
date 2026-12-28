@@ -18,6 +18,9 @@
          a launch condition on the Privileged property: that is not UAC-compliant and would block
          the standard elevation flow instead of letting Windows prompt. -->
     <Property Id="MSIDEPLOYMENTCOMPLIANT" Value="1" />
+    <!-- Set by the in-app updater (BK3DUpdateService or fallback msiexec) so Bk3D starts
+         again automatically after the update finishes. Not set for manual installs/uninstalls. -->
+    <Property Id="BKRELAUNCHAPP" Secure="yes" />
     <!-- Windows Installer compares only the first three ProductVersion fields (1.0.5.1 equals
          1.0.5.0), so same-band packages take AllowSameVersionUpgrades to still remove the old
          installation before installing this one. Removing the old product after InstallInitialize
@@ -31,6 +34,19 @@
     <Property Id="ARPPRODUCTICON" Value="Bk3D.ico" />
     <Property Id="ARPHELPLINK" Value="https://github.com/bobvan9/Bk3D" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/bobvan9/Bk3D" />
+
+    <!-- The BK3DUpdateService host has its own independent version marker under
+         HKLM\Software\Bk3D\UpdateEngineVersion. A missing marker (fresh install or upgrade
+         from a package without the update service) defaults to 0.0.0.0 and forces a full
+         update service install. When the marker matches $(var.UpdateEngineVersion), app-only
+         upgrades leave the permanent Update folder and running service untouched. -->
+    <Property Id="UPDATEENGINEVERSIONFOUND" Secure="yes">
+      <RegistrySearch Id="UpdateEngineVersionFromRegistry" Root="HKLM" Key="Software\Bk3D"
+                      Name="UpdateEngineVersion" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="INSTALLEDUPDATEENGINEVERSION" Value="0.0.0.0" Secure="yes" />
+    <SetProperty Id="INSTALLEDUPDATEENGINEVERSION" Value="[UPDATEENGINEVERSIONFOUND]"
+                 After="AppSearch" Sequence="both" Condition="UPDATEENGINEVERSIONFOUND" />
 
     <!-- Default the install folder to the directory used by a previous installation. -->
     <Property Id="INSTALLFOLDER" Secure="yes">
@@ -58,15 +74,61 @@
                   ExeCommand="[SystemFolder]cmd.exe /c if exist &quot;%SystemDrive%\Config.Msi&quot; (takeown /f &quot;%SystemDrive%\Config.Msi&quot; /r /a /d y &gt;nul 2&gt;&amp;1 &amp; icacls &quot;%SystemDrive%\Config.Msi&quot; /grant *S-1-5-32-544:F *S-1-5-18:F /t /c &gt;nul 2&gt;&amp;1 &amp; rd /s /q &quot;%SystemDrive%\Config.Msi&quot;)"
                   Execute="immediate" Return="ignore" />
 
+    <Binary Id="BkSetupCa" SourceFile="$(var.SetupCaPath)" />
+    <!-- BK3DUpdateService: a LocalSystem host in the Update subfolder that performs silent
+         msiexec /qn installs of newer releases verified against the update feed, and handles
+         the daily 04:00 check when the app is not running. Its files, version marker and
+         service follow independent versioning: host-only upgrades leave the running service
+         in place, while an engine version change stops the old service, replaces the host
+         and starts the new service. A full uninstall removes the service, the Update folder
+         and the version marker; the update service also deletes its data under
+         ProgramData\Bk3D\Update. -->
+    <CustomAction Id="StopUpdateServiceBeforeInstall" BinaryRef="BkSetupCa" DllEntry="StopUpdateServiceBeforeInstall"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="StopUpdateServiceBeforeInstall" Value="InstallDir=[INSTALLFOLDER]"
+                 Before="StopUpdateServiceBeforeInstall" Sequence="execute" />
+    <CustomAction Id="InstallUpdateService" BinaryRef="BkSetupCa" DllEntry="InstallUpdateService"
+                  Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="InstallUpdateService" Value="InstallDir=[INSTALLFOLDER]"
+                 Before="InstallUpdateService" Sequence="execute" />
+    <!-- Starts Bk3D again in the signed-in user session after an in-app update finishes.
+         Immediate after InstallFinalize; the helper locates the installed app and uses the
+         interactive session token when started as SYSTEM. -->
+    <CustomAction Id="RelaunchBk3D" BinaryRef="BkSetupCa" DllEntry="RelaunchBk3D"
+                  Execute="immediate" Return="ignore" />
+    <CustomAction Id="UninstallUpdateServiceClean" BinaryRef="BkSetupCa" DllEntry="UninstallUpdateServiceClean"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="UninstallUpdateServiceClean" Value="InstallDir=[INSTALLFOLDER]"
+                 Before="UninstallUpdateServiceClean" Sequence="execute" />
+    <CustomAction Id="RemoveUpdateFiles" BinaryRef="BkSetupCa" DllEntry="RemoveUpdateFiles"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="RemoveUpdateFiles" Value="InstallDir=[INSTALLFOLDER]"
+                 Before="RemoveUpdateFiles" Sequence="execute" />
+    <CustomAction Id="ClearUpdateEngineVersion" BinaryRef="BkSetupCa" DllEntry="ClearUpdateEngineVersion"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
     <InstallExecuteSequence>
       <Custom Action="TerminateRunningBk3D" Before="InstallValidate" />
       <Custom Action="CleanStaleConfigMsiInstall" After="TerminateRunningBk3D" />
       <Custom Action="CleanStaleConfigMsiSystem" After="CleanStaleConfigMsiInstall" />
+      <Custom Action="StopUpdateServiceBeforeInstall" Before="InstallFiles"
+              Condition="INSTALLEDUPDATEENGINEVERSION &lt;&gt; &quot;0.0.0.0&quot; AND ((INSTALLEDUPDATEENGINEVERSION &lt;&gt; &quot;$(var.UpdateEngineVersion)&quot;) OR REINSTALL OR (NOT Installed AND NOT WIX_UPGRADE_DETECTED))" />
+      <Custom Action="InstallUpdateService" After="InstallFiles"
+              Condition="(INSTALLEDUPDATEENGINEVERSION &lt;&gt; &quot;$(var.UpdateEngineVersion)&quot;) OR REINSTALL OR (NOT Installed AND NOT WIX_UPGRADE_DETECTED)" />
+      <Custom Action="UninstallUpdateServiceClean" Before="RemoveFiles"
+              Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RemoveUpdateFiles" After="RemoveFiles"
+              Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="ClearUpdateEngineVersion" After="RemoveUpdateFiles"
+              Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RelaunchBk3D" After="InstallFinalize"
+              Condition="BKRELAUNCHAPP = &quot;1&quot; AND NOT (REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Bk3D">
         <Directory Id="IconsFolder" Name="icons" />
+        <Directory Id="UpdateFolder" Name="Update" />
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
@@ -150,6 +212,7 @@
     <Feature Id="Main" Title="Bk3D" Description="Bk3D 主程序（3D 查看与测量）。"
              Display="expand" Level="1" AllowAbsent="no" AllowAdvertise="no" ConfigurableDirectory="INSTALLFOLDER">
       <ComponentGroupRef Id="AppFiles" />
+      <ComponentGroupRef Id="UpdateFiles" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
       <ComponentRef Id="FileAssociations" />
@@ -162,5 +225,22 @@
   <Fragment>
     <!-- AppFiles is generated by GenerateAppFiles.ps1: one component per directory of the
          publish output (plus the icons folder and the generated directory tree). -->
+    <ComponentGroup Id="UpdateFiles">
+      <ComponentRef Id="UpdateEngineHostExe" />
+    </ComponentGroup>
+  </Fragment>
+
+  <!-- A stable fixed GUID and Permanent="yes" keep the update service host across app-only
+       upgrades even when the old product is uninstalled first by MajorUpgrade. The component
+       condition installs it only when the engine version changes (or on repair); full uninstall
+       removes the Update folder through RemoveUpdateFiles. Do not change this GUID or path
+       without handling the previous installation's permanent component. -->
+  <Fragment>
+    <DirectoryRef Id="UpdateFolder">
+      <Component Id="UpdateEngineHostExe" Guid="{B8F2D7C4-5E1A-4F6B-9C3D-7A4E2B9D1C88}" Permanent="yes"
+                 Condition="(INSTALLEDUPDATEENGINEVERSION &lt;&gt; &quot;$(var.UpdateEngineVersion)&quot;) OR REINSTALL OR (NOT Installed AND NOT WIX_UPGRADE_DETECTED)">
+        <File Id="UpdateEngineHostExeFile" Source="$(var.UpdateEnginePublishDir)\Bk3D.UpdateHost.exe" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
   </Fragment>
 </Wix>

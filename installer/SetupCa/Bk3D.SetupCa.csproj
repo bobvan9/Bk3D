@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Managed MSI custom action (DTF/SfxCA) that controls the installed Bk3D update
+       service host: stop before an engine upgrade, install/start after files are in
+       place, remove on full uninstall, and relaunch the app after an in-app update. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <Platform>x64</Platform>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>Bk3D.SetupCa</AssemblyName>
+    <RootNamespace>Bk3D.SetupCa</RootNamespace>
+    <Version>1.0.0.0</Version>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="WixToolset.Dtf.CustomAction" Version="6.0.2" ExcludeAssets="build;buildTransitive" GeneratePathProperty="true" />
+    <PackageReference Include="WixToolset.Dtf.WindowsInstaller" Version="6.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="*.cs" />
+  </ItemGroup>
+
+  <!-- Pack the compiled assembly, its DTF dependency and the CLR-startup config into an SfxCA
+       custom action package (Bk3D.SetupCa.CA.dll) that msiexec can load through the x64 SfxCA
+       stub. CustomAction.config must be packed: without it SfxCA binds to the legacy CLR v2.0,
+       which cannot load the net48 assembly. -->
+  <Target Name="PackSetupCa" AfterTargets="Build">
+    <PropertyGroup>
+      <SetupCaToolsDir>$(PkgWixToolset_Dtf_CustomAction)\tools\</SetupCaToolsDir>
+      <SetupCaPackage>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)Bk3D.SetupCa.CA.dll</SetupCaPackage>
+    </PropertyGroup>
+    <ItemGroup>
+      <SetupCaContent Include="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.dll'" />
+    </ItemGroup>
+    <Exec Command="&quot;$(SetupCaToolsDir)WixToolset.Dtf.MakeSfxCA.exe&quot; &quot;$(SetupCaPackage)&quot; &quot;$(SetupCaToolsDir)x64\SfxCA.dll&quot; &quot;$(TargetPath)&quot; @(SetupCaContent->'&quot;%(FullPath)&quot;', ' ') &quot;$(MSBuildProjectDirectory)\CustomAction.config&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <Copy SourceFiles="$(SetupCaPackage)" DestinationFolder="$(MSBuildProjectDirectory)\$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>
