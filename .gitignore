@@ -1,0 +1,24 @@
+# Build outputs
+bin/
+obj/
+TestResults/
+artifacts/
+*.nupkg
+
+# IDE
+.vs/
+*.user
+*.suo
+
+# Upstream JS sources cloned for porting reference (AGPL-3.0-only);
+# see README "Provenance". Kept locally, not committed.
+reference/
+
+# PDF editor web app dependencies (npm install); the built dist/ is bundled into BkCad.App.
+src/BkCad.PdfApp/node_modules/
+
+# Mail web app dependencies (npm install); the built dist/ is bundled into BkCad.App.
+src/BkCad.MailApp/node_modules/
+
+# Scratch
+shot*.png

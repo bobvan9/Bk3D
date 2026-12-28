@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Bk3D.App/Bk3D.App.csproj" />
+    <Project Path="src/Bk3D.Core/Bk3D.Core.csproj" />
+    <Project Path="src/Bk3D.Editor/Bk3D.Editor.csproj" />
+    <Project Path="src/Bk3D.ThreeD/Bk3D.ThreeD.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Bk3D.ThreeD.Tests/Bk3D.ThreeD.Tests.csproj" />
+  </Folder>
+</Solution>

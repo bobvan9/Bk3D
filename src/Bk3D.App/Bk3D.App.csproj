@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Bk3D</AssemblyName>
+    <RootNamespace>Bk3D.App</RootNamespace>
+    <ApplicationIcon>Resources\bk3d.ico</ApplicationIcon>
+    <Version>1.0.0.1</Version>
+    <Product>Bk3D</Product>
+    <Title>Bk3D</Title>
+    <SatelliteResourceLanguages>zh-Hans;zh-Hant</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="System.Drawing" />
+    <Using Include="System.IO" />
+    <Using Include="System.Windows.Forms" />
+    <Using Include="Bk3D.App.Ui" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Bk3D.Core\Bk3D.Core.csproj" />
+    <ProjectReference Include="..\Bk3D.Editor\Bk3D.Editor.csproj" />
+    <ProjectReference Include="..\Bk3D.ThreeD\Bk3D.ThreeD.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\bk3d.ico" LogicalName="Bk3D.App.Resources.bk3d.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="assets\fonts\**\*">
+      <Link>fonts\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\licenses\**\*">
+      <Link>licenses\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>
