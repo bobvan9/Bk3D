@@ -7,6 +7,8 @@ internal static class AppIcon
     private const string IconResource = "Bk3D.App.Resources.bk3d.ico";
     private const float ViewBoxWidth = 1072f;
     private const float ViewBoxHeight = 1024f;
+    internal static readonly Color TrayDarkPurple = Color.FromArgb(0x6D, 0x28, 0xD9);
+    internal static readonly Color TrayLightPurple = Color.FromArgb(0xA7, 0x8B, 0xFA);
     private static readonly IconLayer[] Layers =
     {
         CreateLayer("M546.352572 455.401c130.619594-117.358507 267.202441-246.505824 267.202441-316.952703S748.255808 9.290387 671.072465 9.290387c-53.42566 0-94.977774 23.471701-124.677525 58.689846", 0x21, 0x92, 0x1F),
@@ -26,10 +28,9 @@ internal static class AppIcon
         CreateLayer("M76.050007 500.024772c-35.821884-23.058616-66.030048-63.901071-66.729115-111.119864-1.122744-70.838781 62.916023-130.905576 139.728648-132.187199 82.669959-1.366358 214.528808 114.625791 352.393279 236.401129", 0x21, 0x92, 0x1F),
         CreateLayer("M76.039415 509.239745a9.236157 9.236157 0 0 1-4.978204-1.472277C37.294161 486.032842 0.900313 443.432127 0.095327 389.000235c-0.656699-36.828116 14.828692-72.014484 43.426885-99.055664a156.76046 156.76046 0 0 1 105.283714-42.526571h1.535829c86.853769 0 218.193614 116.002741 357.180827 238.77372a9.257341 9.257341 0 0 1-12.212487 13.833052c-131.011496-115.684983-266.429231-235.320753-346.154635-234.081498-71.845014 1.186295-131.657603 57.408223-130.619595 122.770979 0.741435 47.112873 32.834961 84.343483 62.492346 103.483088a9.257341 9.257341 0 0 1-4.988796 17.042404z", 0xFF, 0xFF, 0xFF),
     };
+    private static readonly IconLayer[] TrayLayers = BuildTrayLayers();
     private static Icon? _small;
     private static Icon? _traySmall;
-    private static readonly Color TrayDarkPurple = Color.FromArgb(0x6D, 0x28, 0xD9);
-    private static readonly Color TrayLightPurple = Color.FromArgb(0xA7, 0x8B, 0xFA);
 
     public static Icon? Small
     {
@@ -104,8 +105,8 @@ internal static class AppIcon
             (int)Math.Round(255.0 + t * (target.B - 255.0)));
     }
 
-    /// <summary>Draws the Bk3D green clover mark from the original SVG paths.</summary>
-    public static void Draw(UiGraphics g, RectangleF box)
+    /// <summary>Draws the clover mark; the tray variant uses the purple notification-area colours.</summary>
+    public static void Draw(UiGraphics g, RectangleF box, bool tray = false)
     {
         if (box.Width <= 0 || box.Height <= 0) return;
         var k = Math.Min(box.Width / ViewBoxWidth, box.Height / ViewBoxHeight);
@@ -115,17 +116,29 @@ internal static class AppIcon
         var state = g.Save();
         g.TranslateTransform(x, y);
         g.ScaleTransform(k, k);
-        foreach (var layer in Layers) g.Context.DrawGeometry(layer.Brush, null, layer.Geometry);
+        foreach (var layer in tray ? TrayLayers : Layers) g.Context.DrawGeometry(layer.Brush, null, layer.Geometry);
         g.Restore(state);
     }
+
+    private static IconLayer[] BuildTrayLayers() =>
+        Layers.Select(layer =>
+            layer.Brush is System.Windows.Media.SolidColorBrush brush
+            && brush.Color.G > brush.Color.R && brush.Color.G > brush.Color.B
+                ? new IconLayer(layer.Geometry, CreateBrush(TrayDarkPurple.R, TrayDarkPurple.G, TrayDarkPurple.B))
+                : layer).ToArray();
 
     private static IconLayer CreateLayer(string path, byte r, byte g, byte b)
     {
         var geometry = System.Windows.Media.Geometry.Parse("F1 " + path);
         geometry.Freeze();
+        return new IconLayer(geometry, CreateBrush(r, g, b));
+    }
+
+    private static System.Windows.Media.Brush CreateBrush(byte r, byte g, byte b)
+    {
         var brush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(r, g, b));
         brush.Freeze();
-        return new IconLayer(geometry, brush);
+        return brush;
     }
 
     private sealed record IconLayer(System.Windows.Media.Geometry Geometry, System.Windows.Media.Brush Brush);

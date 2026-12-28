@@ -29,7 +29,7 @@ internal sealed class AppWindows : IDisposable
         _ = _marshal.Handle;
         try
         {
-            _tray = new TrayIcon(ShowLast, CheckUpdatesFromTray, ExitAll);
+            _tray = new TrayIcon(ShowLast, CheckUpdatesFromTray, ShowSettingsFromTray, ExitAll);
         }
         catch (Exception ex)
         {
@@ -195,6 +195,16 @@ internal sealed class AppWindows : IDisposable
         if (target == null) target = OpenWindow();
         else target.RestoreWindow();
         _ = UpdateService.CheckNowAsync(target);
+    }
+
+    private void ShowSettingsFromTray()
+    {
+        var target = _lastActive is { IsDisposed: false } active
+            ? active
+            : _forms.LastOrDefault(f => !f.IsDisposed);
+        if (target == null) target = OpenWindow();
+        else target.RestoreWindow();
+        target.ShowSettingsDialog();
     }
 
     /// <summary>Switches the UI language for every window and the tray menu.</summary>

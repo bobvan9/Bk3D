@@ -185,15 +185,19 @@ internal sealed class TrayIcon : IDisposable
         }
     }
 
+    private static readonly Color BrandPurple = AppIcon.TrayDarkPurple;
+    private static readonly Color BrandLavender = AppIcon.TrayLightPurple;
+
     private readonly TrayWindow _window;
-    private readonly Action _onShow, _onCheckUpdates, _onExit;
+    private readonly Action _onShow, _onCheckUpdates, _onSettings, _onExit;
     private IntPtr _hIcon;
     private bool _iconAdded;
 
-    public TrayIcon(Action onShow, Action onCheckUpdates, Action onExit)
+    public TrayIcon(Action onShow, Action onCheckUpdates, Action onSettings, Action onExit)
     {
         _onShow = onShow;
         _onCheckUpdates = onCheckUpdates;
+        _onSettings = onSettings;
         _onExit = onExit;
         _window = new TrayWindow { LeftClick = _onShow, RightClick = ShowMenu, TaskbarCreated = () => AddIcon() };
         _hIcon = AppIcon.TraySmall?.Handle ?? AppIcon.Small?.Handle ?? IntPtr.Zero;
@@ -227,10 +231,10 @@ internal sealed class TrayIcon : IDisposable
     {
         var items = new List<MenuItem>
         {
-            new() { Label = Loc.T("Show main window"), Icon = MenuIcon.FromName("app-window"), Action = _onShow },
-            new() { Label = Loc.T("Check for updates..."), Icon = MenuIcon.FromName("info"), Action = _onCheckUpdates },
+            new() { Label = Loc.T("Show main window"), Icon = MenuIcon.FromName("app-window"), Accent = BrandPurple, Action = _onShow },
+            new() { Label = Loc.T("Check for updates..."), Icon = MenuIcon.FromName("info"), Accent = BrandLavender, Action = _onCheckUpdates },
             new() { Separator = true },
-            new() { Label = Loc.T("Exit"), Icon = MenuIcon.FromName("x"), Action = _onExit },
+            new() { Label = Loc.T("Exit"), Icon = MenuIcon.FromName("signOut"), Danger = true, Action = _onExit },
         };
         var pt = Cursor.Position;
         if (pt.X < -10000 || pt.Y < -10000)
@@ -238,7 +242,8 @@ internal sealed class TrayIcon : IDisposable
             var wa = Screen.PrimaryScreen.WorkingArea;
             pt = new Point(wa.Right - 16, wa.Bottom - 16);
         }
-        MenuPopup.ShowMenu(null, items, new Rectangle(pt.X, pt.Y, 0, 0), theme: ThreeDTheme.Ui());
+        MenuPopup.ShowMenu(null, items, new Rectangle(pt.X, pt.Y, 0, 0), theme: ThreeDTheme.Ui(),
+            layout: MenuLayout.Tray, onSettings: _onSettings);
     }
 
     /// <summary>Refreshes the menu labels for the current UI language (the menu is built on demand).</summary>
