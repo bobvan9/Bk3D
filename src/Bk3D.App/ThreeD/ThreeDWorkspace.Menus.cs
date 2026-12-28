@@ -71,7 +71,7 @@ internal sealed partial class ThreeDWorkspace
                 new()
                 {
                     Label = "Hide/Show", Icon = MenuIcon.FromName(ThreeDIcon("eye")),
-                    Submenu = new[] { "showPlanes", "showOrigin", "showPmi" }
+                    Submenu = new[] { "showPlanes", "showOrigin", "showPmi", "envelopeBox" }
                         .Select(id => M(id)).ToList(),
                 },
                 new()
@@ -96,7 +96,7 @@ internal sealed partial class ThreeDWorkspace
                 {
                     Sub("Evaluate", "measure", () => new List<MenuItem>
                     {
-                        M("measure"), M("quickMeasure"), Sep(),
+                        M("measure"), M("quickMeasure"), M("envelopeBox"), Sep(),
                         M("measurePointToPoint"), M("measurePointToLine"), M("measurePointToFace"),
                         M("measureLineToLine"), M("measureLineToFace"), M("measureFaceToFace"),
                         M("measureRadius"), M("measureDiameter"), M("measureAngle"), Sep(),

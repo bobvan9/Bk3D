@@ -111,6 +111,9 @@ public static partial class TranslationsZh
         m["Volume, mass, centre of mass and inertia."] = "体积、质量、质心和惯性。";
         m["Quick Measure"] = "一键测量";
         m["Measure the part's length, width, height, volume and weight in one click."] = "一键测量零件的长宽高、体积和重量。";
+        m["Envelope Box"] = "包络框";
+        m["Show or hide the part's bounding envelope and overall dimensions."] = "显示或隐藏零件的包络框及总体尺寸。";
+        m["Move Dimension"] = "移动标注";
         m["Length (X)"] = "长度 (X)";
         m["Width (Y)"] = "宽度 (Y)";
         m["Height (Z)"] = "高度 (Z)";

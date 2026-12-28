@@ -139,6 +139,9 @@ internal static class ThreeDIcons
         ["quickMeasure"] = P(CubeTop, "s") + P(CubeLeft) + P(CubeRight) +
                            P("M3 21h18") + P("M3 21l2-1.5M3 21l2 1.5M21 21l-2-1.5M21 21l-2 1.5", "thin"),
         ["smartDimension"] = P("M4 6v12M20 6v12") + P("M4 12h16") + P("M7 9.5L4 12l3 2.5M17 9.5l3 2.5-3 2.5") + P("M9.5 5.5h5", "thin"),
+        ["envelopeBox"] = DASH("M4 7l8-4 8 4v10l-8 4-8-4z", "2 1.5") +
+                          P("M4 7l8 4 8-4M12 11v10", "thin") +
+                          P("M2 22h20M2 22l2-1.2M2 22l2 1.2M22 22l-2-1.2M22 22l-2 1.2", "thin"),
         ["measurePointToPoint"] = C(5, 19, 2.2, "f") + C(19, 5, 2.2, "f") + DASH("M7 17L17 7", "2.5 2"),
         ["measurePointToLine"] = P("M7 5L21 19") + C(5, 17, 2.2, "f") + DASH("M5 17L12 10", "2.2 1.8"),
         ["measurePointToFace"] = P("M3 19l6-9h12l-6 9z", "a") + C(12, 3.4, 2.2, "f") + DASH("M12 6V13.5", "2 1.6"),

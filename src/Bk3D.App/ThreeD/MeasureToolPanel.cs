@@ -455,11 +455,160 @@ internal sealed class MeasureToolPanel : PropertyPanel
         return null;
     }
 
+    private bool EdgeGeom(SelItem it, out Vec3 point, out Vec3 dir, out Vec3 mid)
+    {
+        point = default; dir = default; mid = default;
+        if (it.Kind != SelKinds.Edge || it.Index < 0 || it.Index >= app.Edges.Count) return false;
+        var e = app.Edges[it.Index];
+        if (!Finite(e.A) || !Finite(e.B) || !Finite(e.Mid)) return false;
+        if (DirOf(it) is not Vec3 dv || !UnitDir(dv, out dir)) return false;
+        point = Vec.Dist(e.A, e.B) > 1e-9 ? e.A : e.Mid;
+        mid = e.Mid;
+        return true;
+    }
+
+    private bool FaceGeom(SelItem it, out Vec3 point, out Vec3 normal, out Vec3 center)
+    {
+        point = default; normal = default; center = default;
+        if (it.Kind != SelKinds.Face || it.Index < 0 || it.Index >= app.Faces.Count) return false;
+        var f = app.Faces[it.Index];
+        if (NormalOf(it) is not Vec3 nv || !UnitDir(nv, out normal)) return false;
+        point = f.Frame?.O ?? f.Center;
+        center = Finite(f.Center) ? f.Center : point;
+        return Finite(point) && Finite(center);
+    }
+
+    private static bool UnitDir(Vec3 v, out Vec3 unit)
+    {
+        var len = Vec.Len(v);
+        if (!double.IsFinite(len) || len < 1e-9) { unit = default; return false; }
+        unit = v * (1 / len);
+        return Finite(unit);
+    }
+
+    private static Vec3 OrientRay(Vec3 dir, Vec3 toward) =>
+        Vec.Len(toward) > 1e-9 && Vec.Dot(dir, toward) < 0 ? -dir : dir;
+
+    private static Vec3 MatchAngleRay(Vec3 candidate, Vec3 reference, double angle)
+    {
+        var c = Math.Cos(angle * Math.PI / 180);
+        var d = Vec.Dot(candidate, reference);
+        return Math.Abs(d - c) <= Math.Abs(-d - c) ? candidate : -candidate;
+    }
+
+    private (Vec3 Anchor, Vec3? RayA, Vec3? RayB)? AngleGeometry(SelItem a, SelItem b, double angle)
+    {
+        if (AngleAnchor(a, b) is not Vec3 fallback || !Finite(fallback)) return null;
+
+        var aEdge = EdgeGeom(a, out var ep, out var ed, out var em);
+        var bEdge = EdgeGeom(b, out var fp, out var fd, out var fm);
+        if (aEdge && bEdge)
+        {
+            var cross = Vec.Cross(ed, fd);
+            var denom = Vec.Dot(cross, cross);
+            if (denom > 1e-12)
+            {
+                var w0 = ep - fp;
+                var bdot = Vec.Dot(ed, fd);
+                var d = Vec.Dot(ed, w0);
+                var e = Vec.Dot(fd, w0);
+                var s = (bdot * e - d) / denom;
+                var t = (e - bdot * d) / denom;
+                var vertex = (ep + ed * s + fp + fd * t) * 0.5;
+                if (Finite(vertex))
+                {
+                    var r1 = OrientRay(ed, em - vertex);
+                    var r2 = MatchAngleRay(OrientRay(fd, fm - vertex), r1, angle);
+                    return (vertex, r1, r2);
+                }
+            }
+        }
+        else if (FaceGeom(a, out var ap, out var an, out var ac)
+            && FaceGeom(b, out var bp, out var bn, out var bc))
+        {
+            var cross = Vec.Cross(an, bn);
+            var len = Vec.Len(cross);
+            if (len > 1e-9)
+            {
+                var dir = cross * (1 / len);
+                var d1 = Vec.Dot(an, ap);
+                var d2 = Vec.Dot(bn, bp);
+                var x0 = (Vec.Cross(bn, dir) * d1 + Vec.Cross(dir, an) * d2) * (1 / len);
+                var vertex = x0 + dir * Vec.Dot((ac + bc) * 0.5 - x0, dir);
+                if (Finite(vertex) && UnitDir(Vec.Cross(an, dir), out var ta) && UnitDir(Vec.Cross(bn, dir), out var tb))
+                {
+                    var r1 = OrientRay(ta, ac - vertex);
+                    var r2 = MatchAngleRay(OrientRay(tb, bc - vertex), r1, angle);
+                    return (vertex, r1, r2);
+                }
+            }
+        }
+        else if (aEdge && FaceGeom(b, out var bp2, out var bn2, out var bc2))
+        {
+            var denom = Vec.Dot(bn2, ed);
+            if (Math.Abs(denom) > 1e-9)
+            {
+                var s = Vec.Dot(bn2, bp2 - ep) / denom;
+                var vertex = ep + ed * s;
+                if (Finite(vertex))
+                {
+                    var r1 = OrientRay(ed, em - vertex);
+                    var projected = ed - bn2 * Vec.Dot(ed, bn2);
+                    if (Vec.Dot(projected, projected) > 4e-4 && UnitDir(projected, out var proj))
+                    {
+                        var ray2 = Vec.Dot(r1, proj) >= 0 ? proj : -proj;
+                        return (vertex, r1, ray2);
+                    }
+                    var toward = bc2 - vertex;
+                    var inPlane = toward - bn2 * Vec.Dot(toward, bn2);
+                    if (Vec.Dot(inPlane, inPlane) < 1e-8 || !UnitDir(inPlane, out var r2))
+                    {
+                        if (!UnitDir(Vec.Perpendicular(bn2), out r2)) return (fallback, null, null);
+                    }
+                    if (Vec.Dot(r2, toward) < 0) r2 = -r2;
+                    return (vertex, r1, r2);
+                }
+            }
+        }
+        else if (FaceGeom(a, out var ap3, out var an3, out var ac3))
+        {
+            var denom = Vec.Dot(an3, fd);
+            if (Math.Abs(denom) > 1e-9)
+            {
+                var s = Vec.Dot(an3, ap3 - fp) / denom;
+                var vertex = fp + fd * s;
+                if (Finite(vertex))
+                {
+                    var r2 = OrientRay(fd, fm - vertex);
+                    var projected = fd - an3 * Vec.Dot(fd, an3);
+                    if (Vec.Dot(projected, projected) > 4e-4 && UnitDir(projected, out var proj))
+                    {
+                        var ray1 = Vec.Dot(r2, proj) >= 0 ? proj : -proj;
+                        return (vertex, ray1, r2);
+                    }
+                    var toward = ac3 - vertex;
+                    var inPlane = toward - an3 * Vec.Dot(toward, an3);
+                    if (Vec.Dot(inPlane, inPlane) < 1e-8 || !UnitDir(inPlane, out var r1))
+                    {
+                        if (!UnitDir(Vec.Perpendicular(an3), out r1)) return (fallback, null, null);
+                    }
+                    if (Vec.Dot(r1, toward) < 0) r1 = -r1;
+                    return (vertex, r1, r2);
+                }
+            }
+        }
+        return (fallback, null, null);
+    }
+
     private MeasureAnnotation? AngleAnnotation(double angle, SelItem a, SelItem b)
     {
         if (!double.IsFinite(angle) || angle < 0 || angle > 180) return null;
-        if (AngleAnchor(a, b) is not Vec3 anchor || !Finite(anchor)) return null;
-        return new MeasureAnnotation { Kind = MeasureAnnotationKind.Angle, Value = angle, A = anchor, B = anchor };
+        if (AngleGeometry(a, b, angle) is not { } g || !Finite(g.Anchor)) return null;
+        return new MeasureAnnotation
+        {
+            Kind = MeasureAnnotationKind.Angle, Value = angle, A = g.Anchor, B = g.Anchor,
+            RayA = g.RayA, RayB = g.RayB,
+        };
     }
 
     private void MeasureNow(bool commit = false)

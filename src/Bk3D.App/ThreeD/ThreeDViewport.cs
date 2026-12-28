@@ -13,6 +13,7 @@ using Bk3D.ThreeD.App;
 using Bk3D.ThreeD.Kernel;
 using Bk3D.ThreeD.Model;
 using Bk3D.ThreeD.Render;
+using FormattedText = System.Windows.Media.FormattedText;
 
 namespace Bk3D.App.ThreeD;
 
@@ -38,6 +39,37 @@ internal sealed class ThreeDViewport : Control
         public SelItem Item = null!;
         public Frame Frame;
         public double Half;
+    }
+
+    private sealed class LinearLayout
+    {
+        public PointF A, B, U, N;
+        public float D, Along, Length, TextAngle;
+    }
+
+    private sealed class AnnotationLayout
+    {
+        public int Index;
+        public MeasureAnnotation Source = null!;
+        public string Label = "";
+        public SizeF TextSize;
+        public PointF DefaultCenter, LabelCenter;
+        public float TextAngle;
+        public bool Fallback;
+        public PointF Anchor, P0, P1;
+        public PointF U, N;
+        public LinearLayout? Linear;
+        public bool HasRays;
+        public PointF RayU, RayV;
+        public float Sweep, ArcRadius;
+        public bool Hovered, Dragging;
+    }
+
+    private sealed class AnnotationDrag
+    {
+        public int Index;
+        public PointF StartPointer;
+        public Vec2 StartOffset, Offset;
     }
 
     private const int DRAG_PX = 4;
@@ -67,6 +99,8 @@ internal sealed class ThreeDViewport : Control
     private long wheelT = -100000;
     private double wheelX = -1000, wheelY = -1000;
     private double originPx;
+    private AnnotationDrag? annotationDrag;
+    private int hoverAnnotation = -1;
     private VPEvent? pendingEv;
     private double[] selectionColor = { 0.184, 0.486, 0.965 };
     // Set from the paint path, read by the pump's camera callback when it redraws the marker at a new
@@ -390,7 +424,16 @@ internal sealed class ThreeDViewport : Control
         rehover.Start();
     }
 
-    public void RefreshOverlays() => DrawReferenceGeometry(false);
+    public void RefreshOverlays()
+    {
+        if (annotationDrag == null)
+        {
+            hoverAnnotation = -1;
+            if (Cursor == Cursors.SizeAll) Cursor = Cursors.Default;
+        }
+        DrawReferenceGeometry(false);
+        Invalidate();
+    }
 
     /// <summary>
     /// A rebuild takes seconds, and an idle frame at full supersampling costs the
@@ -413,69 +456,7 @@ internal sealed class ThreeDViewport : Control
         originSel = session.Selection.Has(SelItem.Origin()) || session.Selection.Hover?.Kind == SelKinds.Origin;
         DrawOrigin();
         DrawPmi();
-        DrawMeasureAnnotations();
         renderer.RequestRender();
-    }
-
-    private void DrawMeasureAnnotations()
-    {
-        var annotations = session.Store.Doc.MeasureAnnotations;
-        if (annotations is not { Count: > 0 })
-        {
-            renderer.SetLines("measureAnnotations", null);
-            renderer.SetPoints("measureAnnotations", null);
-            return;
-        }
-        var linePos = new List<float>();
-        var lineCol = new List<byte>();
-        var pointPos = new List<float>();
-        var pointCol = new List<byte>();
-        static void AddPoint(List<float> pos, List<byte> col, Vec3 p)
-        {
-            pos.Add((float)p.X); pos.Add((float)p.Y); pos.Add((float)p.Z);
-            col.Add(240); col.Add(130); col.Add(30); col.Add(255);
-        }
-        static void AddColor(List<byte> col)
-        {
-            col.Add(240); col.Add(130); col.Add(30); col.Add(255);
-        }
-        foreach (var annotation in annotations)
-        {
-            if (annotation is null || !annotation.IsValid) continue;
-            AddPoint(pointPos, pointCol, annotation.A);
-            if (Vec.Dist(annotation.A, annotation.B) <= 1e-9) continue;
-            AddPoint(pointPos, pointCol, annotation.B);
-            linePos.Add((float)annotation.A.X); linePos.Add((float)annotation.A.Y); linePos.Add((float)annotation.A.Z);
-            linePos.Add((float)annotation.B.X); linePos.Add((float)annotation.B.Y); linePos.Add((float)annotation.B.Z);
-            AddColor(lineCol);
-        }
-        renderer.SetLines("measureAnnotations", linePos.Count > 0
-            ? new LineBatch
-            {
-                Positions = linePos.ToArray(),
-                Colors = lineCol.ToArray(),
-                Width = 2,
-                Depth = "always",
-                Order = 19,
-            }
-            : null);
-        var pointCount = pointPos.Count / 3;
-        var style = new float[pointCount * 2];
-        for (var i = 0; i < pointCount; i++)
-        {
-            style[i * 2] = 6;
-            style[i * 2 + 1] = 1;
-        }
-        renderer.SetPoints("measureAnnotations", pointCount > 0
-            ? new PointBatch
-            {
-                Positions = pointPos.ToArray(),
-                Colors = pointCol.ToArray(),
-                SizeStyle = style,
-                Depth = "always",
-                Order = 19,
-            }
-            : null);
     }
 
     private void DrawPmi()
@@ -594,79 +575,608 @@ internal sealed class ThreeDViewport : Control
     private void PaintMeasureAnnotations(UiGraphics g, float width, float height)
     {
         var doc = session.Store.Doc;
-        var annotations = doc.MeasureAnnotations;
-        if (annotations is not { Count: > 0 }) return;
-        var vp = renderer.Camera.ViewProj();
         var camera = renderer.Camera;
-        bool Project(Vec3 p, out float sx, out float sy)
+        var color = ThreeDTheme.Color("--selection");
+        var font = ChromeStyle.Ui(12f, true);
+        if (doc.EnvelopeBox && session.Bbox is { } box)
+            PaintEnvelope(g, box, camera, width, height, doc, font, color);
+        var layouts = BuildAnnotationLayouts(width, height, g.PixelsPerDip);
+        foreach (var layout in layouts)
         {
-            sx = sy = 0;
+            if (layout.LabelCenter.X < -400 || layout.LabelCenter.X > width + 400
+                || layout.LabelCenter.Y < -200 || layout.LabelCenter.Y > height + 200) continue;
+            var ft = WpfText.Make(layout.Label, font, color, g.PixelsPerDip, false, false, 0);
+            var highlight = layout.Hovered || layout.Dragging;
+            switch (layout.Source.Kind)
+            {
+                case MeasureAnnotationKind.Angle when layout.HasRays:
+                    PaintAngleDimension(g, layout, ft, color, highlight);
+                    break;
+                case MeasureAnnotationKind.Radius when !layout.Fallback:
+                    PaintRadiusDimension(g, layout, ft, color, highlight);
+                    break;
+                case MeasureAnnotationKind.Diameter when !layout.Fallback:
+                    PaintDiameterDimension(g, layout, ft, color, highlight);
+                    break;
+                case MeasureAnnotationKind.Distance when layout.Linear != null:
+                    PaintLinearDimension(g, layout.Linear, ft, layout.TextSize, layout.LabelCenter, color, highlight);
+                    break;
+                default:
+                    PaintFallbackCallout(g, layout, ft, color, highlight);
+                    break;
+            }
+        }
+    }
+
+    private List<AnnotationLayout> BuildAnnotationLayouts(float width, float height, double pixelsPerDip)
+    {
+        var list = new List<AnnotationLayout>();
+        var doc = session.Store.Doc;
+        var annotations = doc.MeasureAnnotations;
+        if (annotations is not { Count: > 0 }) return list;
+        var camera = renderer.Camera;
+        var vp = camera.ViewProj();
+        bool Project(Vec3 p, out PointF q)
+        {
+            q = default;
             var clipW = vp[3] * p.X + vp[7] * p.Y + vp[11] * p.Z + vp[15];
             if (clipW <= 1e-6) return false;
             var (px, py, depth) = camera.Project(p, vp);
             if (!double.IsFinite(px) || !double.IsFinite(py) || depth < -1 || depth > 1) return false;
-            sx = (float)px;
-            sy = (float)py;
+            q = new PointF((float)px, (float)py);
             return true;
         }
-        var font = ChromeStyle.Ui(12f, true);
-        var fg = ThreeDTheme.Color("--warning");
-        var bg = ThreeDTheme.Color("--panel", 225);
-        var border = ThreeDTheme.Color("--border-strong", 210);
-        const float padX = 4f;
-        const float padY = 2f;
-        foreach (var annotation in annotations)
+        var refCenter = new PointF(width / 2f, height / 2f);
+        if (session.Bbox is { } bbox)
         {
+            var boxCenter = new Vec3(
+                (bbox.Min.X + bbox.Max.X) / 2,
+                (bbox.Min.Y + bbox.Max.Y) / 2,
+                (bbox.Min.Z + bbox.Max.Z) / 2);
+            if (Project(boxCenter, out var projected)) refCenter = projected;
+        }
+        var font = ChromeStyle.Ui(12f, true);
+        SizeF SizeOf(string text)
+        {
+            var ft = WpfText.Make(text, font, Color.Black, pixelsPerDip, false, false, 0);
+            return new SizeF((float)ft.WidthIncludingTrailingWhitespace, (float)ft.Height);
+        }
+        for (var i = 0; i < annotations.Count; i++)
+        {
+            var annotation = annotations[i];
             if (annotation is null || !annotation.IsValid) continue;
             var label = MeasureAnnotation.FormatLabel(annotation, doc);
             if (string.IsNullOrWhiteSpace(label)) continue;
-            if (!Project(annotation.A, out var ax, out var ay) || !Project(annotation.B, out var bx, out var by)) continue;
-            var ft = WpfText.Make(label, font, fg, g.PixelsPerDip, false, false, 0);
-            var boxW = (float)ft.WidthIncludingTrailingWhitespace + padX * 2;
-            var boxH = (float)ft.Height + padY * 2;
-            var dx = bx - ax;
-            var dy = by - ay;
-            var length = MathF.Sqrt(dx * dx + dy * dy);
-            float x, y;
-            if (length >= 8f)
+            var ts = SizeOf(label);
+            var offset = annotationDrag != null && annotationDrag.Index == i
+                ? annotationDrag.Offset
+                : annotation.LabelOffset ?? Vec2.Zero;
+            var hovered = hoverAnnotation == i;
+            var dragging = annotationDrag?.Index == i;
+            var ox = (float)offset.X;
+            var oy = (float)offset.Y;
+            if (annotation.Kind == MeasureAnnotationKind.Distance)
             {
-                var nx = -dy / length;
-                var ny = dx / length;
-                // Keep the label on the upper (or right) side of its dimension line.
-                if (ny > 0.001f || (MathF.Abs(ny) <= 0.001f && nx < 0))
+                if (!Project(annotation.A, out var a) || !Project(annotation.B, out var b)) continue;
+                var mid = Mid(a, b);
+                if (!BuildLinear(a, b, ts, offset, refCenter, 28f, out var linear, out var defaultCenter, out var labelCenter)
+                    || linear is null)
                 {
-                    nx = -nx;
-                    ny = -ny;
+                    list.Add(MakeFallbackLayout(i, annotation, label, ts, mid, offset, hovered, dragging));
+                    continue;
                 }
-                var offset = boxH / 2 + 5;
-                x = (ax + bx) / 2 + nx * offset - boxW / 2;
-                y = (ay + by) / 2 + ny * offset - boxH / 2;
+                list.Add(new AnnotationLayout
+                {
+                    Index = i, Source = annotation, Label = label, TextSize = ts,
+                    DefaultCenter = defaultCenter, LabelCenter = labelCenter, TextAngle = linear.TextAngle,
+                    Anchor = mid, P0 = a, P1 = b, U = linear.U, N = linear.N,
+                    Linear = linear, Hovered = hovered, Dragging = dragging,
+                });
+                continue;
             }
-            else
+            if (annotation.Kind == MeasureAnnotationKind.Radius)
             {
-                var anchorX = (ax + bx) / 2;
-                var anchorY = (ay + by) / 2;
-                if (anchorX < -20 || anchorX > width + 20 || anchorY < -20 || anchorY > height + 20) continue;
-                x = anchorX + 12;
-                y = anchorY - boxH - 12;
-                if (x + boxW > width - 2) x = anchorX - boxW - 12;
-                if (y < 2) y = anchorY + 12;
-                if (x < 2) x = 2;
-                if (y < 2) y = 2;
-                if (x + boxW > width - 2) x = Math.Max(2, width - boxW - 2);
-                if (y + boxH > height - 2) y = Math.Max(2, height - boxH - 2);
-                var endX = Math.Clamp(anchorX, x, x + boxW);
-                var endY = Math.Clamp(anchorY, y, y + boxH);
-                if (MathF.Abs(endX - anchorX) + MathF.Abs(endY - anchorY) > 0.5f)
+                if (!Project(annotation.A, out var center) || !Project(annotation.B, out var rim)) continue;
+                var dx = rim.X - center.X;
+                var dy = rim.Y - center.Y;
+                var len = MathF.Sqrt(dx * dx + dy * dy);
+                if (!float.IsFinite(len) || len < 3f)
                 {
-                    using var pen = new Pen(ThreeDTheme.Color("--warning", 190), 1.25f);
-                    g.DrawLine(pen, anchorX, anchorY, endX, endY);
+                    list.Add(MakeFallbackLayout(i, annotation, label, ts, center, offset, hovered, dragging));
+                    continue;
+                }
+                var dir = new PointF(dx / len, dy / len);
+                var extent = MathF.Abs(dir.X) * ts.Width / 2f + MathF.Abs(dir.Y) * ts.Height / 2f;
+                var defaultCenter = new PointF(rim.X + dir.X * (extent + 6f), rim.Y + dir.Y * (extent + 6f));
+                var labelCenter = new PointF(defaultCenter.X + ox, defaultCenter.Y + oy);
+                list.Add(new AnnotationLayout
+                {
+                    Index = i, Source = annotation, Label = label, TextSize = ts,
+                    DefaultCenter = defaultCenter, LabelCenter = labelCenter, TextAngle = 0f,
+                    Anchor = rim, P0 = center, P1 = rim, Hovered = hovered, Dragging = dragging,
+                });
+                continue;
+            }
+            if (annotation.Kind == MeasureAnnotationKind.Diameter)
+            {
+                if (!Project(annotation.A, out var a) || !Project(annotation.B, out var b)) continue;
+                var dx = b.X - a.X;
+                var dy = b.Y - a.Y;
+                var len = MathF.Sqrt(dx * dx + dy * dy);
+                var mid = Mid(a, b);
+                if (!float.IsFinite(len) || len < 6f)
+                {
+                    list.Add(MakeFallbackLayout(i, annotation, label, ts, mid, offset, hovered, dragging));
+                    continue;
+                }
+                var u = new PointF(dx / len, dy / len);
+                var n = AwayNormal(u, mid, refCenter);
+                var outX = mid.X - refCenter.X;
+                var outY = mid.Y - refCenter.Y;
+                var outLen = MathF.Sqrt(outX * outX + outY * outY);
+                var radial = outLen > 2f ? new PointF(outX / outLen, outY / outLen) : n;
+                var extent = MathF.Abs(radial.X) * ts.Width / 2f + MathF.Abs(radial.Y) * ts.Height / 2f;
+                var reach = len / 2f + extent + 6f;
+                var defaultCenter = new PointF(mid.X + radial.X * reach, mid.Y + radial.Y * reach);
+                var labelCenter = new PointF(defaultCenter.X + ox, defaultCenter.Y + oy);
+                list.Add(new AnnotationLayout
+                {
+                    Index = i, Source = annotation, Label = label, TextSize = ts,
+                    DefaultCenter = defaultCenter, LabelCenter = labelCenter, TextAngle = 0f,
+                    Anchor = mid, P0 = a, P1 = b, U = u, N = n, Hovered = hovered, Dragging = dragging,
+                });
+                continue;
+            }
+            if (!Project(annotation.A, out var anchor)) continue;
+            var rayA = default(Vec3);
+            var rayB = default(Vec3);
+            var rayU = default(PointF);
+            var rayV = default(PointF);
+            var hasRays = false;
+            if (annotation.RayA is Vec3 ra && annotation.RayB is Vec3 rb
+                && TryScreenDir(ra, camera, out var ru) && TryScreenDir(rb, camera, out var rv)
+                && Vec.Len(Vec.Cross(ra, rb)) > 1e-6)
+            {
+                rayA = ra;
+                rayB = rb;
+                rayU = ru;
+                rayV = rv;
+                hasRays = true;
+            }
+            if (hasRays)
+            {
+                var cross = Vec.Cross(rayA, rayB);
+                var orient = Vec.Dot(cross, camera.Back) >= 0 ? -1f : 1f;
+                var dot = Math.Clamp(rayU.X * rayV.X + rayU.Y * rayV.Y, -1f, 1f);
+                var mag = MathF.Acos(dot);
+                if (mag >= 1e-3f)
+                {
+                    var sweep = orient * mag;
+                    var a0 = MathF.Atan2(rayU.Y, rayU.X);
+                    var midAngle = a0 + sweep / 2f;
+                    var bis = new PointF(MathF.Cos(midAngle), MathF.Sin(midAngle));
+                    const float r0 = 42f;
+                    const float gap = 8f;
+                    var extent0 = MathF.Abs(bis.X) * ts.Width / 2f + MathF.Abs(bis.Y) * ts.Height / 2f;
+                    var reach = r0 + gap + extent0;
+                    var defaultCenter = new PointF(anchor.X + bis.X * reach, anchor.Y + bis.Y * reach);
+                    var labelCenter = new PointF(defaultCenter.X + ox, defaultCenter.Y + oy);
+                    var rdx = labelCenter.X - anchor.X;
+                    var rdy = labelCenter.Y - anchor.Y;
+                    var rdLen = MathF.Sqrt(rdx * rdx + rdy * rdy);
+                    var rdir = rdLen > 1e-3f ? new PointF(rdx / rdLen, rdy / rdLen) : bis;
+                    var extent = MathF.Abs(rdir.X) * ts.Width / 2f + MathF.Abs(rdir.Y) * ts.Height / 2f;
+                    var arcRadius = Math.Clamp(rdLen - gap - extent, 16f, 600f);
+                    list.Add(new AnnotationLayout
+                    {
+                        Index = i, Source = annotation, Label = label, TextSize = ts,
+                        DefaultCenter = defaultCenter, LabelCenter = labelCenter, TextAngle = 0f,
+                        Anchor = anchor, P0 = anchor, P1 = anchor, HasRays = true,
+                        RayU = rayU, RayV = rayV, Sweep = sweep, ArcRadius = arcRadius,
+                        Hovered = hovered, Dragging = dragging,
+                    });
+                    continue;
                 }
             }
-            if (x > width || y > height || x + boxW < 0 || y + boxH < 0) continue;
-            var rect = new RectangleF(x, y, boxW, boxH);
-            ChromeStyle.Box(g, rect, 3f, bg, border, 1f);
-            g.DrawText(ft, x + padX, y + padY);
+            list.Add(MakeFallbackLayout(i, annotation, label, ts, anchor, offset, hovered, dragging));
+        }
+        return list;
+    }
+
+    private static AnnotationLayout MakeFallbackLayout(int index, MeasureAnnotation source, string label, SizeF ts,
+        PointF anchor, Vec2 offset, bool hovered, bool dragging)
+    {
+        var defaultCenter = new PointF(anchor.X + ts.Width / 2f + 14f, anchor.Y - ts.Height / 2f - 14f);
+        return new AnnotationLayout
+        {
+            Index = index, Source = source, Label = label, TextSize = ts,
+            DefaultCenter = defaultCenter,
+            LabelCenter = new PointF(defaultCenter.X + (float)offset.X, defaultCenter.Y + (float)offset.Y),
+            TextAngle = 0f, Fallback = true, Anchor = anchor, P0 = anchor, P1 = anchor,
+            Hovered = hovered, Dragging = dragging,
+        };
+    }
+
+    private static bool BuildLinear(PointF a, PointF b, SizeF ts, Vec2 offset, PointF refCenter, float defaultOffset,
+        out LinearLayout? linear, out PointF defaultCenter, out PointF labelCenter)
+    {
+        linear = null;
+        defaultCenter = a;
+        labelCenter = a;
+        var dx = b.X - a.X;
+        var dy = b.Y - a.Y;
+        var len = MathF.Sqrt(dx * dx + dy * dy);
+        if (!float.IsFinite(len) || len < 6f) return false;
+        var u = new PointF(dx / len, dy / len);
+        var mid = Mid(a, b);
+        var n = AwayNormal(u, mid, refCenter);
+        const float gap = 4f;
+        var ox = (float)offset.X;
+        var oy = (float)offset.Y;
+        var along = ox * u.X + oy * u.Y;
+        var perp = ox * n.X + oy * n.Y;
+        var d = defaultOffset + perp;
+        if (MathF.Abs(d) < 12f) d = d < 0 ? -12f : 12f;
+        var maxAlong = MathF.Max(0f, len / 2f - ts.Width / 2f - 4f);
+        along = Math.Clamp(along, -maxAlong, maxAlong);
+        var angle = UprightAngle(u);
+        var textOff = d + gap + ts.Height / 2f;
+        defaultCenter = new PointF(mid.X + n.X * (defaultOffset + gap + ts.Height / 2f),
+            mid.Y + n.Y * (defaultOffset + gap + ts.Height / 2f));
+        labelCenter = new PointF(mid.X + u.X * along + n.X * textOff, mid.Y + u.Y * along + n.Y * textOff);
+        linear = new LinearLayout { A = a, B = b, U = u, N = n, D = d, Along = along, Length = len, TextAngle = angle };
+        return true;
+    }
+
+    private static PointF Mid(PointF a, PointF b) => new((a.X + b.X) / 2f, (a.Y + b.Y) / 2f);
+
+    private static PointF AwayNormal(PointF u, PointF mid, PointF refCenter)
+    {
+        var n = new PointF(-u.Y, u.X);
+        var tx = mid.X - refCenter.X;
+        var ty = mid.Y - refCenter.Y;
+        var away = n.X * tx + n.Y * ty;
+        if (MathF.Abs(away) > 0.5f)
+        {
+            if (away < 0) n = new PointF(-n.X, -n.Y);
+        }
+        else if (n.Y > 0.001f || (MathF.Abs(n.Y) <= 0.001f && n.X < 0))
+        {
+            n = new PointF(-n.X, -n.Y);
+        }
+        return n;
+    }
+
+    private static float UprightAngle(PointF u)
+    {
+        var angle = MathF.Atan2(u.Y, u.X);
+        if (angle > MathF.PI / 2f) angle -= MathF.PI;
+        else if (angle <= -MathF.PI / 2f) angle += MathF.PI;
+        if (MathF.Abs(angle - MathF.PI / 2f) < 1e-4f) angle = -MathF.PI / 2f;
+        return angle;
+    }
+
+    private static bool TryScreenDir(Vec3 v, Camera camera, out PointF dir)
+    {
+        dir = default;
+        var len = Vec.Len(v);
+        if (!double.IsFinite(len) || len < 1e-9) return false;
+        var n = v * (1.0 / len);
+        var x = Vec.Dot(n, camera.Right);
+        var y = -Vec.Dot(n, camera.Up);
+        var screenLen = Math.Sqrt(x * x + y * y);
+        if (!double.IsFinite(screenLen) || screenLen < 0.08) return false;
+        dir = new PointF((float)(x / screenLen), (float)(y / screenLen));
+        return true;
+    }
+
+    private static void PaintLinearDimension(UiGraphics g, LinearLayout l, FormattedText ft, SizeF ts,
+        PointF labelCenter, Color color, bool highlight)
+    {
+        using var pen = new Pen(color, highlight ? 1.8f : 1.35f);
+        var a = l.A;
+        var b = l.B;
+        var u = l.U;
+        var n = l.N;
+        var d = l.D;
+        var a1 = new PointF(a.X + n.X * d, a.Y + n.Y * d);
+        var b1 = new PointF(b.X + n.X * d, b.Y + n.Y * d);
+        var side = d >= 0 ? 1f : -1f;
+        const float gap = 3f;
+        const float over = 4f;
+        g.DrawLine(pen, a.X + n.X * gap * side, a.Y + n.Y * gap * side,
+            a1.X + n.X * over * side, a1.Y + n.Y * over * side);
+        g.DrawLine(pen, b.X + n.X * gap * side, b.Y + n.Y * gap * side,
+            b1.X + n.X * over * side, b1.Y + n.Y * over * side);
+        var len = l.Length;
+        var half = len / 2f;
+        var mid1 = Mid(a1, b1);
+        PointF At(float s) => new(mid1.X + u.X * s, mid1.Y + u.Y * s);
+        const float textGap = 4f;
+        var g0 = Math.Clamp(l.Along - ts.Width / 2f - textGap, -half, half);
+        var g1 = Math.Clamp(l.Along + ts.Width / 2f + textGap, -half, half);
+        if (g0 > -half + 0.5f) g.DrawLine(pen, At(-half), At(g0));
+        if (g1 < half - 0.5f) g.DrawLine(pen, At(g1), At(half));
+        var arrowLen = Math.Clamp(len * 0.16f, 4.5f, 9f);
+        DrawArrow(g, pen, a1, new PointF(-u.X, -u.Y), arrowLen);
+        DrawArrow(g, pen, b1, u, arrowLen);
+        DrawLabelText(g, ft, ts, labelCenter, l.TextAngle, color, highlight);
+    }
+
+    private static void PaintRadiusDimension(UiGraphics g, AnnotationLayout l, FormattedText ft,
+        Color color, bool highlight)
+    {
+        using var pen = new Pen(color, highlight ? 1.8f : 1.35f);
+        var center = l.P0;
+        var rim = l.P1;
+        var dx = rim.X - center.X;
+        var dy = rim.Y - center.Y;
+        var len = MathF.Sqrt(dx * dx + dy * dy);
+        var edge = NearestOnLabel(rim, l);
+        if (Dist(rim, edge) > 1f) g.DrawLine(pen, rim, edge);
+        if (len > 1f)
+        {
+            var u = new PointF(dx / len, dy / len);
+            var arrowLen = Math.Clamp(len * 0.16f, 4.5f, 9f);
+            DrawArrow(g, pen, rim, new PointF(-u.X, -u.Y), arrowLen);
+        }
+        DrawLabelText(g, ft, l.TextSize, l.LabelCenter, l.TextAngle, color, highlight);
+    }
+
+    private static void PaintDiameterDimension(UiGraphics g, AnnotationLayout l, FormattedText ft,
+        Color color, bool highlight)
+    {
+        using var pen = new Pen(color, highlight ? 1.8f : 1.35f);
+        var a = l.P0;
+        var b = l.P1;
+        var dx = b.X - a.X;
+        var dy = b.Y - a.Y;
+        var len = MathF.Sqrt(dx * dx + dy * dy);
+        if (len > 0.5f)
+        {
+            var u = new PointF(dx / len, dy / len);
+            var arrowLen = Math.Clamp(len * 0.14f, 4.5f, 9f);
+            var gap = Math.Min(arrowLen * 0.9f, len * 0.25f);
+            g.DrawLine(pen, new PointF(a.X + u.X * gap, a.Y + u.Y * gap),
+                new PointF(b.X - u.X * gap, b.Y - u.Y * gap));
+            DrawArrow(g, pen, a, new PointF(-u.X, -u.Y), arrowLen);
+            DrawArrow(g, pen, b, u, arrowLen);
+            var mid = Mid(a, b);
+            var rx = l.LabelCenter.X - mid.X;
+            var ry = l.LabelCenter.Y - mid.Y;
+            var along = rx * u.X + ry * u.Y;
+            var perp = rx * -u.Y + ry * u.X;
+            var nearLine = MathF.Abs(perp) <= l.TextSize.Height / 2f + 8f
+                && MathF.Abs(along) <= len / 2f + l.TextSize.Width / 2f + 4f;
+            if (!nearLine)
+            {
+                var from = NearestOnSegment(l.LabelCenter, a, b);
+                var to = NearestOnLabel(from, l);
+                if (Dist(from, to) > 1f) g.DrawLine(pen, from, to);
+            }
+        }
+        DrawLabelText(g, ft, l.TextSize, l.LabelCenter, l.TextAngle, color, highlight);
+    }
+
+    private static void PaintAngleDimension(UiGraphics g, AnnotationLayout l, FormattedText ft,
+        Color color, bool highlight)
+    {
+        using var pen = new Pen(color, highlight ? 1.8f : 1.35f);
+        var v = l.P0;
+        var r = l.ArcRadius;
+        var a0 = MathF.Atan2(l.RayU.Y, l.RayU.X);
+        var sweep = l.Sweep;
+        var end = a0 + sweep;
+        var sign = sweep >= 0 ? 1f : -1f;
+        const float over = 5f;
+        PointF OnRay(PointF d, float dist) => new(v.X + d.X * dist, v.Y + d.Y * dist);
+        g.DrawLine(pen, v, OnRay(l.RayU, r + over));
+        g.DrawLine(pen, v, OnRay(l.RayV, r + over));
+        var steps = Math.Max(8, (int)MathF.Ceiling(MathF.Abs(sweep) / (MathF.PI / 28f)));
+        var pts = new PointF[steps + 1];
+        for (var i = 0; i <= steps; i++)
+        {
+            var ang = a0 + sweep * i / steps;
+            pts[i] = new PointF(v.X + MathF.Cos(ang) * r, v.Y + MathF.Sin(ang) * r);
+        }
+        g.DrawPolygon(pen, pts);
+        var arrowLen = Math.Clamp(r * 0.14f, 4.5f, 9f);
+        DrawArrow(g, pen, pts[0], new PointF(sign * MathF.Sin(a0), -sign * MathF.Cos(a0)), arrowLen);
+        DrawArrow(g, pen, pts[^1], new PointF(-sign * MathF.Sin(end), sign * MathF.Cos(end)), arrowLen);
+        DrawLabelText(g, ft, l.TextSize, l.LabelCenter, 0f, color, highlight);
+    }
+
+    private static void PaintFallbackCallout(UiGraphics g, AnnotationLayout l, FormattedText ft,
+        Color color, bool highlight)
+    {
+        using var pen = new Pen(color, highlight ? 1.8f : 1.35f);
+        var anchor = l.Anchor;
+        var end = NearestOnLabel(anchor, l);
+        if (Dist(anchor, end) > 1f) g.DrawLine(pen, anchor, end);
+        g.FillEllipse(pen.Brush, anchor.X - 2.2f, anchor.Y - 2.2f, 4.4f, 4.4f);
+        DrawLabelText(g, ft, l.TextSize, l.LabelCenter, 0f, color, highlight);
+    }
+
+    private static void DrawArrow(UiGraphics g, Pen pen, PointF tip, PointF dir, float length)
+    {
+        var len = MathF.Sqrt(dir.X * dir.X + dir.Y * dir.Y);
+        if (len < 1e-4f || length < 0.5f) return;
+        var ux = dir.X / len;
+        var uy = dir.Y / len;
+        var bx = tip.X - ux * length;
+        var by = tip.Y - uy * length;
+        var half = length * 0.36f;
+        var nx = -uy * half;
+        var ny = ux * half;
+        g.FillPolygon(pen.Brush, new[]
+        {
+            tip,
+            new PointF(bx + nx, by + ny),
+            new PointF(bx - nx, by - ny),
+        });
+    }
+
+    private static void DrawLabelText(UiGraphics g, FormattedText ft, SizeF ts, PointF center, float angle,
+        Color color, bool highlight)
+    {
+        var state = g.Save();
+        g.TranslateTransform(center.X, center.Y);
+        if (MathF.Abs(angle) > 1e-5f) g.RotateTransform(angle * 180f / MathF.PI);
+        if (highlight)
+        {
+            using var bg = new SolidBrush(ThreeDTheme.Color("--panel", 230));
+            using var border = new Pen(color, 1f);
+            g.FillRectangle(bg, -ts.Width / 2f - 4f, -ts.Height / 2f - 2f, ts.Width + 8f, ts.Height + 4f);
+            g.DrawRectangle(border, -ts.Width / 2f - 4f, -ts.Height / 2f - 2f, ts.Width + 8f, ts.Height + 4f);
+        }
+        g.DrawText(ft, -ts.Width / 2.0, -ts.Height / 2.0);
+        g.Restore(state);
+    }
+
+    private static PointF NearestOnLabel(PointF p, AnnotationLayout l)
+    {
+        var dx = p.X - l.LabelCenter.X;
+        var dy = p.Y - l.LabelCenter.Y;
+        var cos = MathF.Cos(l.TextAngle);
+        var sin = MathF.Sin(l.TextAngle);
+        var lx = dx * cos + dy * sin;
+        var ly = -dx * sin + dy * cos;
+        var hw = l.TextSize.Width / 2f + 3f;
+        var hh = l.TextSize.Height / 2f + 2f;
+        lx = Math.Clamp(lx, -hw, hw);
+        ly = Math.Clamp(ly, -hh, hh);
+        return new PointF(l.LabelCenter.X + lx * cos - ly * sin,
+            l.LabelCenter.Y + lx * sin + ly * cos);
+    }
+
+    private static PointF NearestOnSegment(PointF p, PointF a, PointF b)
+    {
+        var dx = b.X - a.X;
+        var dy = b.Y - a.Y;
+        var len2 = dx * dx + dy * dy;
+        if (len2 < 1e-6f) return a;
+        var t = Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / len2, 0f, 1f);
+        return new PointF(a.X + dx * t, a.Y + dy * t);
+    }
+
+    private static float Dist(PointF a, PointF b)
+    {
+        var dx = a.X - b.X;
+        var dy = a.Y - b.Y;
+        return MathF.Sqrt(dx * dx + dy * dy);
+    }
+
+    private static bool HitLabel(AnnotationLayout l, float x, float y)
+    {
+        var dx = x - l.LabelCenter.X;
+        var dy = y - l.LabelCenter.Y;
+        var cos = MathF.Cos(l.TextAngle);
+        var sin = MathF.Sin(l.TextAngle);
+        var lx = dx * cos + dy * sin;
+        var ly = -dx * sin + dy * cos;
+        return MathF.Abs(lx) <= l.TextSize.Width / 2f + 5f
+            && MathF.Abs(ly) <= l.TextSize.Height / 2f + 4f;
+    }
+
+    private static bool FiniteVec(Vec3 v) =>
+        double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);
+
+    private static void PaintEnvelope(UiGraphics g, BBox box, Camera camera, float width, float height,
+        PartDocument doc, Font font, Color color)
+    {
+        var min = box.Min;
+        var max = box.Max;
+        if (!FiniteVec(min) || !FiniteVec(max)) return;
+        var vp = camera.ViewProj();
+        bool Project(Vec3 p, out PointF q)
+        {
+            q = default;
+            var clipW = vp[3] * p.X + vp[7] * p.Y + vp[11] * p.Z + vp[15];
+            if (clipW <= 1e-6) return false;
+            var (px, py, depth) = camera.Project(p, vp);
+            if (!double.IsFinite(px) || !double.IsFinite(py) || depth < -1 || depth > 1) return false;
+            q = new PointF((float)px, (float)py);
+            return true;
+        }
+        var corners = new Vec3[8];
+        var pts = new PointF[8];
+        var valid = new bool[8];
+        var any = false;
+        for (var i = 0; i < 8; i++)
+        {
+            corners[i] = new Vec3(
+                (i & 1) == 0 ? min.X : max.X,
+                (i & 2) == 0 ? min.Y : max.Y,
+                (i & 4) == 0 ? min.Z : max.Z);
+            valid[i] = Project(corners[i], out pts[i]);
+            any |= valid[i];
+        }
+        if (!any) return;
+        var boxCenter = new Vec3((min.X + max.X) / 2, (min.Y + max.Y) / 2, (min.Z + max.Z) / 2);
+        var refCenter = Project(boxCenter, out var projected) ? projected : new PointF(width / 2f, height / 2f);
+        var edges = new (int A, int B)[]
+        {
+            (0, 1), (2, 3), (4, 5), (6, 7),
+            (0, 2), (1, 3), (4, 6), (5, 7),
+            (0, 4), (1, 5), (2, 6), (3, 7),
+        };
+        using (var pen = new Pen(ThreeDTheme.Color("--success", 225), 1.5f)
+        {
+            DashStyle = DashStyle.Custom,
+            DashPattern = new[] { 4f, 3f },
+        })
+        {
+            foreach (var (ea, eb) in edges)
+            {
+                if (valid[ea] && valid[eb]) g.DrawLine(pen, pts[ea], pts[eb]);
+            }
+        }
+        for (var axis = 0; axis < 3; axis++)
+        {
+            var length = axis switch
+            {
+                0 => max.X - min.X,
+                1 => max.Y - min.Y,
+                _ => max.Z - min.Z,
+            };
+            if (!double.IsFinite(length) || length <= 1e-9) continue;
+            var found = false;
+            var bestScore = -1f;
+            var bestA = default(Vec3);
+            var bestB = default(Vec3);
+            for (var i = 0; i < 8; i++)
+            {
+                if ((i & (1 << axis)) != 0) continue;
+                var j = i | (1 << axis);
+                if (!valid[i] || !valid[j]) continue;
+                var mx = (pts[i].X + pts[j].X) / 2f;
+                var my = (pts[i].Y + pts[j].Y) / 2f;
+                var dx = mx - refCenter.X;
+                var dy = my - refCenter.Y;
+                var score = dx * dx + dy * dy;
+                if (score <= bestScore) continue;
+                bestScore = score;
+                found = true;
+                bestA = corners[i];
+                bestB = corners[j];
+            }
+            if (!found) continue;
+            if (!Project(bestA, out var pa) || !Project(bestB, out var pb)) continue;
+            var label = MeasureAnnotation.FormatLabel(new MeasureAnnotation
+            {
+                Kind = MeasureAnnotationKind.Distance,
+                Value = length,
+                A = bestA,
+                B = bestB,
+            }, doc);
+            if (string.IsNullOrWhiteSpace(label)) continue;
+            var measure = WpfText.Make(label, font, Color.Black, g.PixelsPerDip, false, false, 0);
+            var ts = new SizeF((float)measure.WidthIncludingTrailingWhitespace, (float)measure.Height);
+            if (!BuildLinear(pa, pb, ts, Vec2.Zero, refCenter, 32f, out var linear, out _, out var labelCenter)
+                || linear is null)
+                continue;
+            var ft = WpfText.Make(label, font, color, g.PixelsPerDip, false, false, 0);
+            PaintLinearDimension(g, linear, ft, ts, labelCenter, color, false);
         }
     }
 
@@ -1063,6 +1573,12 @@ internal sealed class ThreeDViewport : Control
             Capture = true;
             return;
         }
+        if (e.Button == MouseButtons.Left && TryBeginAnnotationDrag(x, y))
+        {
+            kind = GestureKind.None;
+            Capture = true;
+            return;
+        }
         BeginGesture(e.Button, x, y);
         Capture = true;
     }
@@ -1127,9 +1643,21 @@ internal sealed class ThreeDViewport : Control
         var y = e.Y / s;
         pointer = new Point(e.X, e.Y);
         pointerIn = true;
+        if (annotationDrag != null)
+        {
+            UpdateAnnotationDrag(x, y);
+            return;
+        }
         if (kind == GestureKind.None)
         {
             if (OverlayMove?.Invoke((float)x, (float)y) == true)
+            {
+                session.Selection.SetHover(null);
+                ClearAnnotationHover();
+                return;
+            }
+            UpdateAnnotationHover((float)x, (float)y);
+            if (hoverAnnotation >= 0)
             {
                 session.Selection.SetHover(null);
                 return;
@@ -1168,8 +1696,99 @@ internal sealed class ThreeDViewport : Control
         var s = ChromeStyle.Scale(this);
         var x = e.X / s;
         var y = e.Y / s;
+        if (annotationDrag != null)
+        {
+            UpdateAnnotationDrag(x, y);
+            EndAnnotationDrag(cancelled: false);
+            return;
+        }
         var button = e.Button == MouseButtons.Left ? 0 : e.Button == MouseButtons.Middle ? 1 : e.Button == MouseButtons.Right ? 2 : -1;
         EndGesture(x, y, button, e.Location, cancelled: false);
+    }
+
+    private void ClearAnnotationHover()
+    {
+        if (hoverAnnotation == -1) return;
+        hoverAnnotation = -1;
+        if (annotationDrag == null && Cursor == Cursors.SizeAll) Cursor = Cursors.Default;
+        Invalidate();
+    }
+
+    private void UpdateAnnotationHover(float x, float y)
+    {
+        var layouts = BuildAnnotationLayouts((float)renderer.Camera.Width, (float)renderer.Camera.Height,
+            System.Windows.Media.VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        var hit = -1;
+        for (var i = layouts.Count - 1; i >= 0; i--)
+        {
+            if (!HitLabel(layouts[i], x, y)) continue;
+            hit = layouts[i].Index;
+            break;
+        }
+        var changed = hit != hoverAnnotation;
+        hoverAnnotation = hit;
+        Cursor = hit >= 0 ? Cursors.SizeAll : Cursors.Default;
+        if (changed) Invalidate();
+    }
+
+    private bool TryBeginAnnotationDrag(double x, double y)
+    {
+        var layouts = BuildAnnotationLayouts((float)renderer.Camera.Width, (float)renderer.Camera.Height,
+            System.Windows.Media.VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        for (var i = layouts.Count - 1; i >= 0; i--)
+        {
+            var l = layouts[i];
+            if (!HitLabel(l, (float)x, (float)y)) continue;
+            var start = new Vec2(l.LabelCenter.X - l.DefaultCenter.X, l.LabelCenter.Y - l.DefaultCenter.Y);
+            annotationDrag = new AnnotationDrag
+            {
+                Index = l.Index,
+                StartPointer = new PointF((float)x, (float)y),
+                StartOffset = start,
+                Offset = start,
+            };
+            hoverAnnotation = l.Index;
+            session.Selection.SetHover(null);
+            Cursor = Cursors.SizeAll;
+            Invalidate();
+            return true;
+        }
+        return false;
+    }
+
+    private void UpdateAnnotationDrag(double x, double y)
+    {
+        if (annotationDrag is not { } drag) return;
+        drag.Offset = new Vec2(
+            drag.StartOffset.X + (x - drag.StartPointer.X),
+            drag.StartOffset.Y + (y - drag.StartPointer.Y));
+        Invalidate();
+    }
+
+    private void EndAnnotationDrag(bool cancelled)
+    {
+        var drag = annotationDrag;
+        if (drag == null) return;
+        annotationDrag = null;
+        Capture = false;
+        hoverAnnotation = -1;
+        if (Cursor == Cursors.SizeAll) Cursor = Cursors.Default;
+        Invalidate();
+        if (cancelled) return;
+        var moved = Math.Abs(drag.Offset.X - drag.StartOffset.X) > 0.01
+            || Math.Abs(drag.Offset.Y - drag.StartOffset.Y) > 0.01;
+        if (!moved) return;
+        var index = drag.Index;
+        var offset = drag.Offset;
+        var nearZero = Math.Abs(offset.X) < 0.01 && Math.Abs(offset.Y) < 0.01;
+        session.Store.Change(Loc.T("Move Dimension"), doc =>
+        {
+            var annotations = doc.MeasureAnnotations;
+            if (annotations == null || index < 0 || index >= annotations.Count) return;
+            var annotation = annotations[index];
+            if (annotation == null) return;
+            annotation.LabelOffset = nearZero ? null : offset;
+        }, reason: "annotation");
     }
 
     private void EndGesture(double x, double y, int button, Point clientLocation, bool cancelled)
@@ -1220,6 +1839,7 @@ internal sealed class ThreeDViewport : Control
     {
         base.OnMouseCaptureChanged(e);
         // Capture lost without a mouse up (window switch, OS gesture): end the gesture.
+        if (!Capture && annotationDrag != null) EndAnnotationDrag(cancelled: true);
         if (!Capture && kind != GestureKind.None)
         {
             var s = ChromeStyle.Scale(this);
@@ -1232,6 +1852,7 @@ internal sealed class ThreeDViewport : Control
         base.OnMouseLeave(e);
         pointerIn = false;
         OverlayLeave?.Invoke();
+        if (annotationDrag == null) ClearAnnotationHover();
         if (kind == GestureKind.None)
             session.Selection.SetHover(null);
     }
@@ -1239,6 +1860,7 @@ internal sealed class ThreeDViewport : Control
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        if (annotationDrag != null) return;
         BeginInteraction();
         var s = ChromeStyle.Scale(this);
         var x = e.X / s;
@@ -1271,6 +1893,13 @@ internal sealed class ThreeDViewport : Control
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (annotationDrag != null && e.KeyCode == Keys.Escape)
+        {
+            EndAnnotationDrag(cancelled: true);
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            return;
+        }
         base.OnKeyDown(e);
         var cam = renderer.Camera;
         var step = e.Shift ? Math.PI / 2 : Math.PI / 12;
@@ -1407,7 +2036,9 @@ internal sealed class ThreeDViewport : Control
         var cssH = ClientSize.Height;
         e.Graphics.DrawImage(bmp, new RectangleF(0, 0, cssW, cssH));
         var hasPmi = ShowPmi && pmiWorldModel is { Texts.Count: > 0 };
-        var hasAnnotations = session.Store.Doc.MeasureAnnotations is { Count: > 0 };
+        var doc = session.Store.Doc;
+        var hasAnnotations = doc.MeasureAnnotations is { Count: > 0 }
+            || (doc.EnvelopeBox && session.Bbox != null);
         if (PaintOverlay != null || hasPmi || hasAnnotations)
         {
             var s = ChromeStyle.Scale(this);

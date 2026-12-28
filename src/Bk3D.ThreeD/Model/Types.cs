@@ -123,15 +123,26 @@ public sealed class MeasureAnnotation
     public Vec3 A { get; set; }
     /// <summary>Second anchor in world millimetres: line end, radius rim, opposite diameter rim or the angle anchor again.</summary>
     public Vec3 B { get; set; }
+    /// <summary>Screen-space drag offset of the dimension text in CSS pixels from its default placement.</summary>
+    public Vec2? LabelOffset { get; set; }
+    /// <summary>Angle dimensions: first unit ray direction in world space, from <see cref="A"/>.</summary>
+    public Vec3? RayA { get; set; }
+    /// <summary>Angle dimensions: second unit ray direction in world space, from <see cref="A"/>.</summary>
+    public Vec3? RayB { get; set; }
 
     [JsonIgnore]
     public bool IsValid => MeasureAnnotationKind.IsKnown(Kind) && double.IsFinite(Value)
         && (Kind == MeasureAnnotationKind.Angle ? Value >= 0 && Value <= 180 : Value > 0)
-        && Finite(A) && Finite(B);
+        && Finite(A) && Finite(B) && (LabelOffset is null || Finite(LabelOffset.Value));
 
     private static bool Finite(Vec3 v) => double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);
+    private static bool Finite(Vec2 v) => double.IsFinite(v.X) && double.IsFinite(v.Y);
 
-    public MeasureAnnotation Clone() => new() { Kind = Kind, Value = Value, A = A, B = B };
+    public MeasureAnnotation Clone() => new()
+    {
+        Kind = Kind, Value = Value, A = A, B = B,
+        LabelOffset = LabelOffset, RayA = RayA, RayB = RayB,
+    };
 
     public static string FormatLabel(MeasureAnnotation annotation, PartDocument doc) => annotation.Kind switch
     {
@@ -174,6 +185,9 @@ public class PartDocument
     /// <summary>Measurements pinned to the model geometry and shown in the graphics area.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<MeasureAnnotation>? MeasureAnnotations { get; set; }
+    /// <summary>Show the part's axis-aligned bounding envelope with its overall dimensions.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EnvelopeBox { get; set; }
     /// <summary>Large payloads (imported geometry) kept out of undo snapshots.</summary>
     public Dictionary<string, string> Blobs { get; set; } = new();
     public double NextId { get; set; } = 1;

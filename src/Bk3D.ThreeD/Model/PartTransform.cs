@@ -64,6 +64,8 @@ public static class PartTransform
             {
                 a.A = pivot + Vec.QRotate(r, a.A - pivot);
                 a.B = pivot + Vec.QRotate(r, a.B - pivot);
+                if (a.RayA is Vec3 rayA) a.RayA = Vec.QRotate(r, rayA);
+                if (a.RayB is Vec3 rayB) a.RayB = Vec.QRotate(r, rayB);
             }
         }
     }

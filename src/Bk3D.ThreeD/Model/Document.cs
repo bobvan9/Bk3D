@@ -171,6 +171,8 @@ public static class Document
         obj.Remove("drawing");
         obj.Remove("cam");
         obj.Remove("study");
+        if (JsonUtil.Bool(obj["envelopeBox"]) == true) obj["envelopeBox"] = true;
+        else obj.Remove("envelopeBox");
         if (obj["measureAnnotations"] is JsonArray rawAnnotations)
         {
             static Vec3? PointOf(JsonNode? node)
@@ -178,6 +180,13 @@ public static class Document
                 var xyz = JsonUtil.NumArray(node, 3);
                 if (xyz is null || xyz.Any(v => !double.IsFinite(v))) return null;
                 return new Vec3(xyz[0], xyz[1], xyz[2]);
+            }
+            static Vec3? UnitRayOf(JsonNode? node)
+            {
+                if (PointOf(node) is not Vec3 v) return null;
+                var len = Vec.Len(v);
+                if (!double.IsFinite(len) || len <= 1e-9) return null;
+                return v * (1 / len);
             }
             var annotations = new JsonArray();
             foreach (var item in rawAnnotations)
@@ -187,13 +196,23 @@ public static class Document
                 if (JsonUtil.Number(ao["value"]) is not { } value || !double.IsFinite(value)) continue;
                 if (kind == MeasureAnnotationKind.Angle ? value < 0 || value > 180 : value <= 0) continue;
                 if (PointOf(ao["a"]) is not { } a || PointOf(ao["b"]) is not { } b) continue;
-                annotations.Add(new JsonObject
+                var clean = new JsonObject
                 {
                     ["kind"] = kind,
                     ["value"] = value,
                     ["a"] = new JsonArray(a.X, a.Y, a.Z),
                     ["b"] = new JsonArray(b.X, b.Y, b.Z),
-                });
+                };
+                if (JsonUtil.NumArray(ao["labelOffset"], 2) is { } offset
+                    && offset.All(v => double.IsFinite(v)) && (offset[0] != 0 || offset[1] != 0))
+                    clean["labelOffset"] = new JsonArray(offset[0], offset[1]);
+                if (kind == MeasureAnnotationKind.Angle
+                    && UnitRayOf(ao["rayA"]) is Vec3 rayA && UnitRayOf(ao["rayB"]) is Vec3 rayB)
+                {
+                    clean["rayA"] = new JsonArray(rayA.X, rayA.Y, rayA.Z);
+                    clean["rayB"] = new JsonArray(rayB.X, rayB.Y, rayB.Z);
+                }
+                annotations.Add(clean);
             }
             if (annotations.Count > 0) obj["measureAnnotations"] = annotations;
             else obj.Remove("measureAnnotations");
@@ -400,6 +419,7 @@ public static class Document
         copy.NodeColors = doc.NodeColors is null ? null : new Dictionary<string, string>(doc.NodeColors);
         copy.Features = doc.Features;
         copy.MeasureAnnotations = doc.MeasureAnnotations?.Select(a => a.Clone()).ToList();
+        copy.EnvelopeBox = doc.EnvelopeBox;
         copy.Blobs = blobs;
         copy.NextId = doc.NextId;
         copy.Created = doc.Created;

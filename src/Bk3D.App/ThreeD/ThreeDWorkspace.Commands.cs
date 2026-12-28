@@ -323,6 +323,13 @@ internal sealed partial class ThreeDWorkspace
             "Measure the part's length, width, height, volume and weight in one click.",
             "measure dimensions size bounding box volume weight mass",
             enabled: () => _session.Bbox != null);
+        Cmd("envelopeBox", "Envelope Box", () =>
+        {
+            _session.Store.Change(Loc.T("Envelope Box"), doc => doc.EnvelopeBox = !doc.EnvelopeBox, reason: "annotation");
+        }, "envelopeBox", null,
+            "Show or hide the part's bounding envelope and overall dimensions.",
+            "envelope bounding box overall size dimensions length width height",
+            enabled: () => _session.Bbox != null, isChecked: () => _session.Store.Doc.EnvelopeBox);
         void MeasureToolCmd(string id, MeasureTool tool, string desc, string keywords) =>
             Cmd(id, MeasureToolInfo.Title(tool), () => OpenPanel(new MeasureToolPanel(this, tool)), MeasureToolInfo.Icon(tool), null,
                 desc, keywords, enabled: () => _session.Bbox != null && In3d());

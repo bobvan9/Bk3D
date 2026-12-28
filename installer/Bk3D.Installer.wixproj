@@ -1,6 +1,6 @@
 <Project Sdk="WixToolset.Sdk/6.0.2">
   <PropertyGroup>
-    <Bk3DVersion>1.0.0.1</Bk3DVersion>
+    <Bk3DVersion>1.0.0.2</Bk3DVersion>
     <Bk3DPublishDir Condition="'$(Bk3DPublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish\win-x64</Bk3DPublishDir>
     <OutputName>Bk3D-$(Bk3DVersion)-win-x64-setup</OutputName>
     <DefineConstants>Bk3DVersion=$(Bk3DVersion);Bk3DPublishDir=$(Bk3DPublishDir)</DefineConstants>

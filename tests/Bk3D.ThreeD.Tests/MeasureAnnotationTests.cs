@@ -172,6 +172,171 @@ public class MeasureAnnotationTests
     }
 
     [Fact]
+    public void DimensionLayoutsRaysAndEnvelopeSurviveRoundTripAndAreSanitized()
+    {
+        var doc = Document.NewDocument("Layout");
+        doc.EnvelopeBox = true;
+        var distance = Distance(20, new Vec3(0, 0, 0), new Vec3(20, 0, 0));
+        distance.LabelOffset = new Vec2(18, -9);
+        var angle = new MeasureAnnotation
+        {
+            Kind = MeasureAnnotationKind.Angle,
+            Value = 90,
+            A = new Vec3(1, 2, 3),
+            B = new Vec3(1, 2, 3),
+            RayA = new Vec3(1, 0, 0),
+            RayB = new Vec3(0, 1, 0),
+            LabelOffset = new Vec2(-12, 6),
+        };
+        doc.MeasureAnnotations = new() { distance, angle };
+
+        foreach (var back in new[]
+        {
+            Document.ParsePart(Document.SerializePart(doc)),
+            Document.ParseDocument(Document.SerializeDocument(doc)),
+        })
+        {
+            Assert.True(back.EnvelopeBox);
+            var annotations = back.MeasureAnnotations!;
+            Assert.Equal(2, annotations.Count);
+            Assert.Equal(new Vec2(18, -9), annotations[0].LabelOffset!.Value);
+            Assert.Null(annotations[0].RayA);
+            Assert.Null(annotations[0].RayB);
+            Assert.Equal(new Vec2(-12, 6), annotations[1].LabelOffset!.Value);
+            Near(new Vec3(1, 0, 0), annotations[1].RayA!.Value);
+            Near(new Vec3(0, 1, 0), annotations[1].RayB!.Value);
+        }
+
+        var raw = Document.NewDocument("Raw");
+        var obj = (JsonObject)JsonNode.Parse(Document.SerializeDocument(raw))!;
+        obj["envelopeBox"] = true;
+        obj["measureAnnotations"] = JsonNode.Parse("""
+            [
+              {"kind":"distance","value":10,"a":[0,0,0],"b":[10,0,0],"labelOffset":[30,40]},
+              {"kind":"distance","value":12,"a":[0,0,0],"b":[12,0,0],"labelOffset":[0,0]},
+              {"kind":"distance","value":14,"a":[0,0,0],"b":[14,0,0],"labelOffset":["x",2]},
+              {"kind":"angle","value":90,"a":[0,0,0],"b":[0,0,0],"rayA":[2,0,0],"rayB":[0,0,4]},
+              {"kind":"angle","value":45,"a":[0,0,0],"b":[0,0,0],"rayA":[1,0,0],"rayB":[0,0,0]}
+            ]
+            """)!;
+        var parsed = Document.ParseDocument(obj.ToJsonString());
+        Assert.True(parsed.EnvelopeBox);
+        var list = parsed.MeasureAnnotations!;
+        Assert.Equal(5, list.Count);
+        Assert.Equal(new Vec2(30, 40), list[0].LabelOffset!.Value);
+        Assert.Null(list[1].LabelOffset);
+        Assert.Null(list[2].LabelOffset);
+        Near(new Vec3(1, 0, 0), list[3].RayA!.Value);
+        Near(new Vec3(0, 0, 1), list[3].RayB!.Value);
+        Assert.Null(list[4].RayA);
+        Assert.Null(list[4].RayB);
+
+        obj["envelopeBox"] = "yes";
+        Assert.False(Document.ParseDocument(obj.ToJsonString()).EnvelopeBox);
+    }
+
+    [Fact]
+    public void LayoutFieldsCloneIndependentlyAndEnvelopeSurvivesWithUsedBlobs()
+    {
+        var doc = Document.NewDocument("Clone");
+        doc.Features.Add(new ImportFeature { Id = "i1", Name = "i1", Format = "step", Blob = "b1", FileName = "x.step" });
+        doc.Blobs["b1"] = "used blob";
+        doc.Blobs["gone"] = "unused blob";
+        doc.EnvelopeBox = true;
+        var source = new MeasureAnnotation
+        {
+            Kind = MeasureAnnotationKind.Angle,
+            Value = 90,
+            A = new Vec3(1, 2, 0),
+            B = new Vec3(1, 2, 0),
+            LabelOffset = new Vec2(5, -2),
+            RayA = new Vec3(1, 0, 0),
+            RayB = new Vec3(0, 1, 0),
+        };
+        doc.MeasureAnnotations = new() { source };
+
+        var trimmed = Document.WithUsedBlobs(doc);
+        Assert.NotSame(doc, trimmed);
+        Assert.True(trimmed.EnvelopeBox);
+        var copy = Assert.Single(trimmed.MeasureAnnotations!);
+        Assert.NotSame(source, copy);
+        Assert.Equal(new Vec2(5, -2), copy.LabelOffset!.Value);
+        Near(new Vec3(1, 0, 0), copy.RayA!.Value);
+        Near(new Vec3(0, 1, 0), copy.RayB!.Value);
+        copy.LabelOffset = new Vec2(99, 99);
+        copy.RayA = new Vec3(0, 0, 1);
+        Assert.Equal(new Vec2(5, -2), source.LabelOffset!.Value);
+        Near(new Vec3(1, 0, 0), source.RayA!.Value);
+        var clone = source.Clone();
+        Assert.Equal(source.LabelOffset, clone.LabelOffset);
+        Near(source.RayA!.Value, clone.RayA!.Value);
+        Near(source.RayB!.Value, clone.RayB!.Value);
+    }
+
+    [Fact]
+    public void TransformsRotateRaysAndKeepLabelOffsets()
+    {
+        var doc = Document.NewDocument("TransformLayout");
+        doc.Features.Add(new ImportFeature { Id = "i1", Name = "i1", Format = "step", Blob = "b", FileName = "x.step" });
+        doc.EnvelopeBox = true;
+        var distance = Distance(10, new Vec3(0, 0, 0), new Vec3(10, 0, 0));
+        distance.LabelOffset = new Vec2(-4, 6);
+        var angle = new MeasureAnnotation
+        {
+            Kind = MeasureAnnotationKind.Angle,
+            Value = 90,
+            A = new Vec3(1, 2, 0),
+            B = new Vec3(1, 2, 0),
+            RayA = new Vec3(1, 0, 0),
+            RayB = new Vec3(0, 1, 0),
+            LabelOffset = new Vec2(12, -7),
+        };
+        doc.MeasureAnnotations = new() { distance, angle };
+
+        var pivot = new Vec3(2, 0, 0);
+        var q = PartTransform.RotationAboutZ(90);
+        PartTransform.RotatePart(doc, q, pivot);
+        Near(Vec.QRotate(q, new Vec3(1, 0, 0)), angle.RayA!.Value);
+        Near(Vec.QRotate(q, new Vec3(0, 1, 0)), angle.RayB!.Value);
+        Near(1, Vec.Len(angle.RayA!.Value));
+        Near(1, Vec.Len(angle.RayB!.Value));
+        Assert.Equal(new Vec2(12, -7), angle.LabelOffset!.Value);
+        Assert.Equal(new Vec2(-4, 6), distance.LabelOffset!.Value);
+
+        PartTransform.TranslatePart(doc, new Vec3(5, 5, 5));
+        Near(new Vec3(5, 4, 5), angle.A);
+        Near(Vec.QRotate(q, new Vec3(1, 0, 0)), angle.RayA!.Value);
+        Assert.Equal(new Vec2(12, -7), angle.LabelOffset!.Value);
+
+        Assert.True(PartTransform.ScalePart(doc, 2));
+        Near(new Vec3(10, 8, 10), angle.A);
+        Near(new Vec3(14, 26, 10), distance.B);
+        Near(Vec.QRotate(q, new Vec3(1, 0, 0)), angle.RayA!.Value);
+        Assert.Equal(new Vec2(12, -7), angle.LabelOffset!.Value);
+        Assert.Equal(new Vec2(-4, 6), distance.LabelOffset!.Value);
+        Assert.True(doc.EnvelopeBox);
+    }
+
+    [Fact]
+    public void LayoutOffsetChangeIsUndoable()
+    {
+        var store = new DocStore(Document.NewDocument("Move"));
+        store.Change("Add Measurement", doc =>
+        {
+            doc.MeasureAnnotations = new() { Distance(12, Vec3.Zero, new Vec3(12, 0, 0)) };
+        }, reason: "annotation");
+        store.Change("Move Dimension", doc =>
+        {
+            doc.MeasureAnnotations![0].LabelOffset = new Vec2(20, -6);
+        }, reason: "annotation");
+        Assert.Equal(new Vec2(20, -6), store.Doc.MeasureAnnotations![0].LabelOffset!.Value);
+        store.Undo();
+        Assert.Null(store.Doc.MeasureAnnotations![0].LabelOffset);
+        store.Redo();
+        Assert.Equal(new Vec2(20, -6), store.Doc.MeasureAnnotations![0].LabelOffset!.Value);
+    }
+
+    [Fact]
     public void LabelsFollowDocumentUnitsAndPrecision()
     {
         var doc = Document.NewDocument("Labels");

@@ -34,7 +34,7 @@ internal sealed partial class ThreeDWorkspace
                     Panel("Scale", ("scaleUp", true), ("scaleDown", true), ("scaleRatio", true)),
                     Panel("Appearance", ("material", true), ("appearance", true)),
                     Panel("Measure",
-                        ("measure", true), ("quickMeasure", true),
+                        ("measure", true), ("quickMeasure", true), ("envelopeBox", true),
                         ("measurePointToPoint", false), ("measurePointToLine", false), ("measurePointToFace", false),
                         ("measureLineToLine", false), ("measureLineToFace", false), ("measureFaceToFace", false),
                         ("measureRadius", false), ("measureDiameter", false), ("measureAngle", false)),
