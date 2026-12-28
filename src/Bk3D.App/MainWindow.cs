@@ -84,19 +84,50 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
     ThreeDWorkspace IThreeDHost.ThreeDWorkspace => _threeD;
     ThreeDWorkspace ITitleHost.ThreeD => _threeD;
 
+    /// <summary>
+    /// Starts windowed at the configured percentage of the screen's width and
+    /// height, clamped to the minimum window size, or maximized when requested
+    /// or when the screen itself cannot fit the minimum size.
+    /// </summary>
+    internal static (Size Size, bool Maximized) InitialWindowFor(Rectangle screen, Size minimum, StartupWindowSettings? settings = null)
+    {
+        var s = (settings ?? StartupWindowSettings.Default).Normalized();
+        if (s.Mode == StartupWindowMode.Maximized) return (Size.Empty, true);
+        if (screen.Width < minimum.Width || screen.Height < minimum.Height) return (Size.Empty, true);
+        var w = (int)Math.Round(screen.Width * s.WidthPercent / 100.0);
+        var h = (int)Math.Round(screen.Height * s.HeightPercent / 100.0);
+        return (new Size(Math.Max(minimum.Width, w), Math.Max(minimum.Height, h)), false);
+    }
+
     private void ApplyInitialWindowSize()
     {
-        const double widthPercent = 75;
-        const double heightPercent = 87.5;
-        var screen = Screen.PrimaryScreen.Bounds;
-        if (screen.Width < MinimumSize.Width || screen.Height < MinimumSize.Height)
+        var (size, maximized) = InitialWindowFor(Screen.PrimaryScreen.Bounds, MinimumSize, AppStore.LoadStartupWindow());
+        if (maximized) WindowState = FormWindowState.Maximized;
+        else Size = size;
+    }
+
+    internal void ApplyStartupWindowNow(StartupWindowSettings settings)
+    {
+        if (IsDisposed) return;
+        settings = settings.Normalized();
+        if (settings.Mode == StartupWindowMode.MinimizedToTray)
         {
-            WindowState = FormWindowState.Maximized;
+            HideToTray();
             return;
         }
-        Size = new Size(
-            Math.Max(MinimumSize.Width, (int)Math.Round(screen.Width * widthPercent / 100.0)),
-            Math.Max(MinimumSize.Height, (int)Math.Round(screen.Height * heightPercent / 100.0)));
+        var (size, maximized) = InitialWindowFor(Screen.PrimaryScreen.Bounds, MinimumSize, settings);
+        if (maximized)
+        {
+            if (WindowState != FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
+            return;
+        }
+        if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+        var work = Screen.FromControl(this).WorkingArea;
+        var x = Math.Clamp(Left + (Width - size.Width) / 2,
+            work.Left, Math.Max(work.Left, work.Right - size.Width));
+        var y = Math.Clamp(Top + (Height - size.Height) / 2,
+            work.Top, Math.Max(work.Top, work.Bottom - size.Height));
+        Bounds = new Rectangle(x, y, size.Width, size.Height);
     }
 
     public void ActivateWorkspace()
@@ -131,7 +162,8 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
     {
         var actions = new OptionsDialogActions(
             SetThemeMode, SetLanguage, GetThreeDSettings, ApplyThreeDSettings,
-            SaveIdleTabSettings, SaveModuleShortcutSettings);
+            SaveIdleTabSettings, SaveModuleShortcutSettings,
+            ApplyStartupWindow: ApplyStartupWindowNow);
         OptionsDialog.Show(this, _themePref, actions);
     }
 

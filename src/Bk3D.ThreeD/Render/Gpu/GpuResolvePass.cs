@@ -1,4 +1,4 @@
-// The tail of a composited GPU frame: supersampling and interactive smoothing as pixel shaders. Both
+// The tail of a composited GPU frame: supersampling and the over-budget FXAA fallback as pixel shaders. Both
 // read the raster target and write the output-size target, so a frame that needs no software overlay
 // moves one small buffer across the bus instead of two large ones.
 //
@@ -161,7 +161,7 @@ internal sealed unsafe class GpuResolvePass : IDisposable
     /// what the renderer's only supersampling factor above 1 means for a finished-shading frame.</summary>
     public void Box(GpuDevice gpu) => Draw(gpu, box);
 
-    /// <summary>Smooths the raster target into the resolve target at its own size: an interactive frame
+    /// <summary>Smooths the raster target into the resolve target at its own size: an over-budget frame
     /// is already at 1x, so this pass is the whole remaining tail of it.</summary>
     public void Fxaa(GpuDevice gpu) => Draw(gpu, fxaa);
 

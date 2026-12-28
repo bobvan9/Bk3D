@@ -33,6 +33,8 @@ internal sealed unsafe class GpuDevice : IDisposable
     private ID3D11Texture2D? staging;
     private ID3D11Texture2D? depthTex;
     private ID3D11Texture2D? ghostDepthTex;
+    private ID3D11Texture2D? edgeDepthTex;
+    private ID3D11ShaderResourceView? edgeDepthSrv;
     private ID3D11Texture2D? stagingDepth;
     private ID3D11RenderTargetView? view;
     private ID3D11DepthStencilView? dsv;
@@ -82,6 +84,7 @@ internal sealed unsafe class GpuDevice : IDisposable
     internal ID3D11RenderTargetView RenderTarget => view ?? throw new InvalidOperationException("The target was released.");
     internal ID3D11DepthStencilView Depth => dsv ?? throw new InvalidOperationException("The target was released.");
     internal ID3D11DepthStencilView GhostDepth => ghostDsv ?? throw new InvalidOperationException("The target was released.");
+    internal ID3D11ShaderResourceView EdgeDepthView => edgeDepthSrv ?? throw new InvalidOperationException("The target was released.");
     internal ID3D11ShaderResourceView SourceSrv => targetSrv ?? throw new InvalidOperationException("The target was released.");
     internal ID3D11RenderTargetView ResolveView => resolveView ?? throw new InvalidOperationException("The resolve target was released.");
     internal ID3D11SamplerState Point => point;
@@ -155,6 +158,8 @@ internal sealed unsafe class GpuDevice : IDisposable
         depthTex?.Dispose();
         ghostDsv?.Dispose();
         ghostDepthTex?.Dispose();
+        edgeDepthSrv?.Dispose();
+        edgeDepthTex?.Dispose();
         targetSrv?.Dispose();
         view = null;
         dsv = null;
@@ -164,6 +169,8 @@ internal sealed unsafe class GpuDevice : IDisposable
         depthTex = null;
         ghostDsv = null;
         ghostDepthTex = null;
+        edgeDepthSrv = null;
+        edgeDepthTex = null;
         targetSrv = null;
         Width = width;
         Height = height;
@@ -224,6 +231,11 @@ internal sealed unsafe class GpuDevice : IDisposable
             Format = Format.D32_Float,
             Flags = DepthStencilViewFlags.None,
         });
+        var edd = dd;
+        edd.Format = Format.R32_Float;
+        edd.BindFlags = BindFlags.ShaderResource;
+        edgeDepthTex = device.CreateTexture2D(edd);
+        edgeDepthSrv = device.CreateShaderResourceView(edgeDepthTex, null!);
 
         dd.Usage = ResourceUsage.Staging;
         dd.Format = Format.R32_Float;
@@ -276,6 +288,15 @@ internal sealed unsafe class GpuDevice : IDisposable
         ctx.CopyResource(ghostDepthTex, depthTex);
     }
 
+    /// <summary>Copies the face depth buffer into the shader-readable texture the edge pass samples
+    /// for its local face slope, before that pass writes any edge depth into it.</summary>
+    public void CopyDepthForEdges(bool ghost)
+    {
+        if (depthTex is null || ghostDepthTex is null || edgeDepthTex is null)
+            throw new InvalidOperationException("The target was released.");
+        ctx.CopyResource(edgeDepthTex, ghost ? ghostDepthTex : depthTex);
+    }
+
     /// <summary>
     /// Copies the depth buffer back as the normalised 0..1 values the software rasteriser keeps in
     /// its own depth array, which is what lets the CPU edge overlay depth-test against faces the GPU
@@ -304,7 +325,7 @@ internal sealed unsafe class GpuDevice : IDisposable
     /// <summary>
     /// Allocates the output-size target the resolve pass writes into, plus the staging copy its readback
     /// goes through. A no-op when the size is unchanged, which is every frame but the first after a
-    /// resize or the start of a gesture.
+    /// resize.
     /// </summary>
     public void ResizeResolve(int width, int height)
     {
@@ -393,6 +414,8 @@ internal sealed unsafe class GpuDevice : IDisposable
         depthTex?.Dispose();
         ghostDsv?.Dispose();
         ghostDepthTex?.Dispose();
+        edgeDepthSrv?.Dispose();
+        edgeDepthTex?.Dispose();
         target?.Dispose();
         targetSrv?.Dispose();
         resolveView?.Dispose();
@@ -408,6 +431,8 @@ internal sealed unsafe class GpuDevice : IDisposable
         depthTex = null;
         ghostDsv = null;
         ghostDepthTex = null;
+        edgeDepthSrv = null;
+        edgeDepthTex = null;
         target = null;
         targetSrv = null;
         resolveView = null;

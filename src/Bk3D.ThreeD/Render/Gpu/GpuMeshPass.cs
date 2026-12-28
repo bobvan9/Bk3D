@@ -197,7 +197,8 @@ internal sealed unsafe class GpuMeshPass : IDisposable
     private readonly ID3D11PixelShader psGhost;
     private readonly ID3D11InputLayout layout;
     private readonly ID3D11Buffer consts;
-    private readonly ID3D11RasterizerState raster;
+    private readonly ID3D11Device device;
+    private ID3D11RasterizerState raster;
     private readonly ID3D11DepthStencilState depthState;
     private readonly ID3D11DepthStencilState depthGhostPre;
     private readonly ID3D11DepthStencilState depthGhost;
@@ -218,7 +219,7 @@ internal sealed unsafe class GpuMeshPass : IDisposable
 
     public GpuMeshPass(GpuDevice gpu)
     {
-        var device = gpu.Device;
+        device = gpu.Device;
         var vsCode = Compiler.Compile(Hlsl, "VS_MAIN", "meshpass.hlsl", "vs_5_0", ShaderFlags.None, EffectFlags.None);
         var psCode = Compiler.Compile(Hlsl, "PS_OPAQUE", "meshpass.hlsl", "ps_5_0", ShaderFlags.None, EffectFlags.None);
         var psGhostCode = Compiler.Compile(Hlsl, "PS_GHOST", "meshpass.hlsl", "ps_5_0", ShaderFlags.None, EffectFlags.None);
@@ -244,21 +245,7 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         // FrontCounterClockwise = true is what makes SV_IsFrontFace agree with RasterTri, which
         // calls a triangle front facing when its y-down screen-space area is negative. Measured:
         // with false the A/B frame shades the lit face as if its normal pointed away.
-        raster = device.CreateRasterizerState(new RasterizerDescription
-        {
-            FillMode = FillMode.Solid,
-            CullMode = CullMode.None,
-            FrontCounterClockwise = true,
-            // Renderer.DrawSoftware wraps DrawMesh in EnablePolyOffset(FacePolyOffset) just to keep
-            // an exact mesh's edges (which are not pulled) off the face plane despite float rounding;
-            // the same value and no slope term here. A slope term reaches millimetres per pixel at a
-            // grazing view and pushed a cover face back past the edges hidden behind it, and a flat
-            // push much larger than the rounding needs does the same by a smaller margin.
-            SlopeScaledDepthBias = 0f,
-            DepthBias = (int)(Renderer.FacePolyOffset * (1 << 24)),
-            DepthClipEnable = true,
-            ScissorEnable = false,
-        });
+        raster = CreateRaster(device);
         depthState = device.CreateDepthStencilState(new DepthStencilDescription
         {
             DepthEnable = true,
@@ -293,6 +280,20 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         blendKeep = device.CreateBlendState(
             new BlendDescription(Blend.Zero, Blend.One, Blend.Zero, Blend.One));
     }
+
+    private static ID3D11RasterizerState CreateRaster(ID3D11Device device) =>
+        device.CreateRasterizerState(new RasterizerDescription
+        {
+            FillMode = FillMode.Solid,
+            CullMode = CullMode.None,
+            FrontCounterClockwise = true,
+            // Renderer.DrawSoftware wraps DrawMesh in EnablePolyOffset(FacePolyOffset); the same
+            // flat push here. The edge pass follows the face slope instead.
+            SlopeScaledDepthBias = 0f,
+            DepthBias = (int)(Renderer.FacePolyOffset * (1 << 24)),
+            DepthClipEnable = true,
+            ScissorEnable = false,
+        });
 
     /// <summary>Draws one model's faces into the device's target, depth included: opaque faces first,
     /// then the ghost faces blended over them when the table carries any.</summary>

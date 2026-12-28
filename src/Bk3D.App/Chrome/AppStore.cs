@@ -1,6 +1,6 @@
 // Small per-user state files under the app data directory: theme, language,
-// idle-tab timeout and keyboard shortcuts. BK3D_DATA overrides the directory
-// so a test profile never touches the real one.
+// startup window size, idle-tab timeout and keyboard shortcuts. BK3D_DATA
+// overrides the directory so a test profile never touches the real one.
 
 using System.Globalization;
 using System.Text;
@@ -9,6 +9,31 @@ using System.Text.Json.Nodes;
 using Bk3D.Editor;
 
 namespace Bk3D.App.Chrome;
+
+internal enum StartupWindowMode
+{
+    Percent,
+    Maximized,
+    MinimizedToTray,
+}
+
+internal sealed record StartupWindowSettings(StartupWindowMode Mode, double WidthPercent, double HeightPercent)
+{
+    public const double DefaultWidthPercent = 75;
+    public const double DefaultHeightPercent = 87.5;
+    public const double MinPercent = 10;
+    public const double MaxPercent = 100;
+
+    public static StartupWindowSettings Default => new(StartupWindowMode.Percent, DefaultWidthPercent, DefaultHeightPercent);
+
+    public StartupWindowSettings Normalized() => new(
+        Enum.IsDefined(Mode) ? Mode : StartupWindowMode.Percent,
+        NormalizePercent(WidthPercent, DefaultWidthPercent),
+        NormalizePercent(HeightPercent, DefaultHeightPercent));
+
+    private static double NormalizePercent(double value, double fallback) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinPercent, MaxPercent) : fallback;
+}
 
 internal static class AppStore
 {
@@ -46,6 +71,53 @@ internal static class AppStore
     }
 
     public static bool SaveLanguage(Lang lang) => Write("lang.txt", Loc.Code(lang));
+
+    /// <summary>The main-window startup size; missing or damaged falls back to the default proportions.</summary>
+    public static StartupWindowSettings LoadStartupWindow()
+    {
+        var fallback = StartupWindowSettings.Default;
+        if (!TryReadText("startup-window.json", out var text)) return fallback;
+        try
+        {
+            if (JsonNode.Parse(text) is not JsonObject saved) return fallback;
+            var mode = fallback.Mode;
+            if (saved["mode"] is JsonValue mv && mv.TryGetValue<string>(out var modeText))
+            {
+                mode = modeText switch
+                {
+                    "percent" => StartupWindowMode.Percent,
+                    "maximized" => StartupWindowMode.Maximized,
+                    "minimizedToTray" => StartupWindowMode.MinimizedToTray,
+                    _ => mode,
+                };
+            }
+            var width = ReadFiniteDouble(saved["widthPercent"]) ?? fallback.WidthPercent;
+            var height = ReadFiniteDouble(saved["heightPercent"]) ?? fallback.HeightPercent;
+            return new StartupWindowSettings(mode, width, height).Normalized();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            AppLog.Warn("AppStore: startup-window.json is damaged; defaults used.", ex);
+            return fallback;
+        }
+    }
+
+    public static bool SaveStartupWindow(StartupWindowSettings settings)
+    {
+        var normalized = settings.Normalized();
+        var json = new JsonObject
+        {
+            ["mode"] = normalized.Mode switch
+            {
+                StartupWindowMode.Maximized => "maximized",
+                StartupWindowMode.MinimizedToTray => "minimizedToTray",
+                _ => "percent",
+            },
+            ["widthPercent"] = normalized.WidthPercent,
+            ["heightPercent"] = normalized.HeightPercent,
+        };
+        return Write("startup-window.json", json.ToJsonString());
+    }
 
     public const int DefaultIdleTabMinutes = 30;
     public const int MaxIdleTabMinutes = 7 * 24 * 60;
@@ -108,6 +180,14 @@ internal static class AppStore
     }
 
     private static string IdleTabKey(ModuleKind module) => "3d";
+
+    private static double? ReadFiniteDouble(JsonNode? node)
+    {
+        if (node is not JsonValue value) return null;
+        if (value.TryGetValue<double>(out var number) && double.IsFinite(number)) return number;
+        if (value.TryGetValue<int>(out var integer)) return integer;
+        return null;
+    }
 
     private static int? ReadIdleTabMinutes(JsonNode? node)
     {

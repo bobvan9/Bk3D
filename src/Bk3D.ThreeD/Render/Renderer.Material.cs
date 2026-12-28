@@ -42,8 +42,8 @@ public sealed partial class Renderer
     // term as the specular lobes, so a curved body picks up the sky at its grazing
     // angles and flashes the softbox where the light reflects at the viewer.
     internal const double EnvK = 0.75;
-    internal const double EnvSkyR = 0.50, EnvSkyG = 0.60, EnvSkyB = 0.74;
-    internal const double EnvGroundR = 0.10, EnvGroundG = 0.11, EnvGroundB = 0.13;
+    internal const double EnvSkyR = 0.78, EnvSkyG = 0.78, EnvSkyB = 0.78;
+    internal const double EnvGroundR = 0.16, EnvGroundG = 0.16, EnvGroundB = 0.16;
     internal const double EnvSunK = 0.85;   // broad lobe, (R·L1)^8
     internal const double EnvHotK = 1.6;    // tight lobe, (R·L1)^32
 

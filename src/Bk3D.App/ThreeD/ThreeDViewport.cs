@@ -70,6 +70,8 @@ internal sealed class ThreeDViewport : Control
         public int Index;
         public PointF StartPointer;
         public Vec2 StartOffset, Offset;
+        /// <summary>Newly created dimension follows the pointer without a held button until clicked into place.</summary>
+        public bool Placing;
     }
 
     private const int DRAG_PX = 4;
@@ -101,6 +103,7 @@ internal sealed class ThreeDViewport : Control
     private double originPx;
     private AnnotationDrag? annotationDrag;
     private int hoverAnnotation = -1;
+    private bool swallowMouseUp;
     private VPEvent? pendingEv;
     private double[] selectionColor = { 0.184, 0.486, 0.965 };
     // Set from the paint path, read by the pump's camera callback when it redraws the marker at a new
@@ -168,7 +171,7 @@ internal sealed class ThreeDViewport : Control
         repaint = Invalidate;
         cameraWork = HostCameraWork;
         renderer.SuperSample = 2;
-        renderer.FxaaInteractive = true;
+        renderer.FxaaFallback = true;
         // Frames cost 2 to 13 ms and this control's input is what they used to delay: the engine draws
         // on its own thread and this paints the published buffer. BK3D_THREAD=0 puts them back here.
         renderer.StartPump();
@@ -287,8 +290,8 @@ internal sealed class ThreeDViewport : Control
     private void Tick()
     {
         if (!IsHandleCreated || IsDisposed) { loop.Enabled = false; return; }
-        // The pump ticks the camera and draws; this timer only owns the interactive downscale while an
-        // animation runs, and asks for the frames.
+        // The pump ticks the camera and draws; this timer marks a running camera animation as
+        // interactive for the gesture diagnostics and asks for the frames.
         if (renderer.Camera.Animating) BeginInteraction();
         if (renderer.PumpActive) renderer.RequestRender();
         else renderer.Frame(NowMs());
@@ -326,6 +329,7 @@ internal sealed class ThreeDViewport : Control
     /// <summary>Drops the displayed model without touching the pending fit (the document is rebuilding).</summary>
     public void ClearModel()
     {
+        if (annotationDrag != null) EndAnnotationDrag(cancelled: true);
         ShowingCache = false;
         renderer.SetModel(null, 0, 0);
         renderer.Camera.SceneRadius = 100;
@@ -810,20 +814,15 @@ internal sealed class ThreeDViewport : Control
         var u = new PointF(dx / len, dy / len);
         var mid = Mid(a, b);
         var n = AwayNormal(u, mid, refCenter);
-        const float gap = 4f;
         var ox = (float)offset.X;
         var oy = (float)offset.Y;
         var along = ox * u.X + oy * u.Y;
         var perp = ox * n.X + oy * n.Y;
         var d = defaultOffset + perp;
         if (MathF.Abs(d) < 12f) d = d < 0 ? -12f : 12f;
-        var maxAlong = MathF.Max(0f, len / 2f - ts.Width / 2f - 4f);
-        along = Math.Clamp(along, -maxAlong, maxAlong);
         var angle = UprightAngle(u);
-        var textOff = d + gap + ts.Height / 2f;
-        defaultCenter = new PointF(mid.X + n.X * (defaultOffset + gap + ts.Height / 2f),
-            mid.Y + n.Y * (defaultOffset + gap + ts.Height / 2f));
-        labelCenter = new PointF(mid.X + u.X * along + n.X * textOff, mid.Y + u.Y * along + n.Y * textOff);
+        defaultCenter = new PointF(mid.X + n.X * defaultOffset, mid.Y + n.Y * defaultOffset);
+        labelCenter = new PointF(mid.X + u.X * along + n.X * d, mid.Y + u.Y * along + n.Y * d);
         linear = new LinearLayout { A = a, B = b, U = u, N = n, D = d, Along = along, Length = len, TextAngle = angle };
         return true;
     }
@@ -893,10 +892,23 @@ internal sealed class ThreeDViewport : Control
         var mid1 = Mid(a1, b1);
         PointF At(float s) => new(mid1.X + u.X * s, mid1.Y + u.Y * s);
         const float textGap = 4f;
-        var g0 = Math.Clamp(l.Along - ts.Width / 2f - textGap, -half, half);
-        var g1 = Math.Clamp(l.Along + ts.Width / 2f + textGap, -half, half);
-        if (g0 > -half + 0.5f) g.DrawLine(pen, At(-half), At(g0));
-        if (g1 < half - 0.5f) g.DrawLine(pen, At(g1), At(half));
+        var labelStart = l.Along - ts.Width / 2f - textGap;
+        var labelEnd = l.Along + ts.Width / 2f + textGap;
+        if (labelStart >= half)
+        {
+            g.DrawLine(pen, At(-half), At(labelStart));
+        }
+        else if (labelEnd <= -half)
+        {
+            g.DrawLine(pen, At(labelEnd), At(half));
+        }
+        else
+        {
+            var g0 = Math.Max(-half, labelStart);
+            var g1 = Math.Min(half, labelEnd);
+            if (g0 > -half + 0.5f) g.DrawLine(pen, At(-half), At(g0));
+            if (g1 < half - 0.5f) g.DrawLine(pen, At(g1), At(half));
+        }
         var arrowLen = Math.Clamp(len * 0.16f, 4.5f, 9f);
         DrawArrow(g, pen, a1, new PointF(-u.X, -u.Y), arrowLen);
         DrawArrow(g, pen, b1, u, arrowLen);
@@ -1564,9 +1576,26 @@ internal sealed class ThreeDViewport : Control
     {
         base.OnMouseDown(e);
         Focus();
+        pointer = new Point(e.X, e.Y);
+        pointerIn = true;
         var s = ChromeStyle.Scale(this);
         var x = e.X / s;
         var y = e.Y / s;
+        if (annotationDrag is { Placing: true })
+        {
+            swallowMouseUp = true;
+            if (e.Button == MouseButtons.Left)
+            {
+                UpdateAnnotationDrag(x, y);
+                EndAnnotationDrag(cancelled: false);
+            }
+            else if (e.Button == MouseButtons.Right)
+            {
+                EndAnnotationDrag(cancelled: true);
+            }
+            kind = GestureKind.None;
+            return;
+        }
         if (OverlayDown?.Invoke((float)x, (float)y) == true)
         {
             // Capture so the overlay (a HUD click, a splitter drag) sees the move and up anywhere.
@@ -1696,7 +1725,14 @@ internal sealed class ThreeDViewport : Control
         var s = ChromeStyle.Scale(this);
         var x = e.X / s;
         var y = e.Y / s;
-        if (annotationDrag != null)
+        pointer = new Point(e.X, e.Y);
+        pointerIn = true;
+        if (swallowMouseUp)
+        {
+            swallowMouseUp = false;
+            return;
+        }
+        if (annotationDrag is { Placing: false })
         {
             UpdateAnnotationDrag(x, y);
             EndAnnotationDrag(cancelled: false);
@@ -1704,6 +1740,14 @@ internal sealed class ThreeDViewport : Control
         }
         var button = e.Button == MouseButtons.Left ? 0 : e.Button == MouseButtons.Middle ? 1 : e.Button == MouseButtons.Right ? 2 : -1;
         EndGesture(x, y, button, e.Location, cancelled: false);
+    }
+
+    protected override void OnLostFocus(EventArgs e)
+    {
+        base.OnLostFocus(e);
+        // Deactivating the window keeps the placement alive until the user clicks back inside the view.
+        if (annotationDrag is { Placing: true } && System.Windows.Window.GetWindow(this)?.IsActive == true)
+            EndAnnotationDrag(cancelled: false);
     }
 
     private void ClearAnnotationHover()
@@ -1729,6 +1773,31 @@ internal sealed class ThreeDViewport : Control
         hoverAnnotation = hit;
         Cursor = hit >= 0 ? Cursors.SizeAll : Cursors.Default;
         if (changed) Invalidate();
+    }
+
+    /// <summary>Lets a freshly created dimension follow the pointer until the user clicks to drop it.</summary>
+    internal void BeginAnnotationPlacement(int index)
+    {
+        if (IsDisposed) return;
+        var annotations = session.Store.Doc.MeasureAnnotations;
+        if (annotations == null || index < 0 || index >= annotations.Count
+            || annotations[index] is not { IsValid: true })
+            return;
+        pointer = PointToClient(Cursor.Position);
+        pointerIn = true;
+        var start = annotations[index].LabelOffset ?? Vec2.Zero;
+        annotationDrag = new AnnotationDrag
+        {
+            Index = index,
+            StartPointer = new PointF(pointer.X, pointer.Y),
+            StartOffset = start,
+            Offset = start,
+            Placing = true,
+        };
+        hoverAnnotation = index;
+        session.Selection.SetHover(null);
+        Cursor = Cursors.SizeAll;
+        Invalidate();
     }
 
     private bool TryBeginAnnotationDrag(double x, double y)
@@ -1839,7 +1908,8 @@ internal sealed class ThreeDViewport : Control
     {
         base.OnMouseCaptureChanged(e);
         // Capture lost without a mouse up (window switch, OS gesture): end the gesture.
-        if (!Capture && annotationDrag != null) EndAnnotationDrag(cancelled: true);
+        if (!Capture && annotationDrag is { Placing: false })
+            EndAnnotationDrag(cancelled: true);
         if (!Capture && kind != GestureKind.None)
         {
             var s = ChromeStyle.Scale(this);
@@ -2030,8 +2100,7 @@ internal sealed class ThreeDViewport : Control
             bmp.Unlock();
         }
         // The renderer's frame is in device pixels; stretch it over the whole client area
-        // (CSS/DIP rect), which maps 1:1 at full resolution and upscales the reduced
-        // interactive frames.
+        // (CSS/DIP rect), which maps 1:1 at full resolution.
         var cssW = ClientSize.Width;
         var cssH = ClientSize.Height;
         e.Graphics.DrawImage(bmp, new RectangleF(0, 0, cssW, cssH));

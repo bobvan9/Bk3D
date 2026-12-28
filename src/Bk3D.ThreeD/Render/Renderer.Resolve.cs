@@ -3,11 +3,11 @@
 // cost nine. Those arrays only exist because the software passes after the faces need them: the cut
 // face of a section, the tool solids, the line and point batches, the translucent preview. A frame
 // with none of them, which is the plain shaded model this workspace shows most of the time, can have
-// its box filter and its interactive smoothing run as pixel shaders and come back once, at output
+// its box filter and its over-budget FXAA fallback run as pixel shaders and come back once, at output
 // size, so the frame pays for a fifth of the bytes and none of the CPU's downsample pass.
 //
 // The shaders are the rasteriser's own arithmetic moved, so the picture is the one that was approved
-// for supersampling and for the interactive FXAA: the same sample positions, the same edge-direction
+// for supersampling and for the FXAA fallback: the same sample positions, the same edge-direction
 // estimate and taps. It is not bit-identical: the CPU accumulates integers and rounds a division half
 // up, a float sum rounds half to even, so a resolved pixel can differ by one step.
 //
@@ -77,10 +77,12 @@ public sealed partial class Renderer
         return true;
     }
 
-    /// <summary>The rule Renderer.Fxaa applies, in the form the composited frame needs: an interactive
-    /// frame that was not supersampled. Below three pixels there is no neighbourhood to smooth.</summary>
+    /// <summary>The rule Renderer.Fxaa applies, in the form the composited frame needs: a frame whose
+    /// supersampled target exceeded the raster budget stayed at 1x and takes the fallback. Below three
+    /// pixels there is no neighbourhood to smooth.</summary>
     private bool WantsGpuFxaa() =>
-        _fxaaInteractive && _interactive && _outW >= 3 && _outH >= 3;
+        _fxaaFallback && _ss == 1 && _outW >= 3 && _outH >= 3 &&
+        _superSample > 1 && (long)_outW * _outH * _superSample * _superSample > MaxRasterPixels;
 
     private void ReleaseGpuResolve()
     {

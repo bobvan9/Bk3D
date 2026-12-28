@@ -80,9 +80,9 @@
          the daily 04:00 check when the app is not running. Its files, version marker and
          service follow independent versioning: host-only upgrades leave the running service
          in place, while an engine version change stops the old service, replaces the host
-         and starts the new service. A full uninstall removes the service, the Update folder
-         and the version marker; the update service also deletes its data under
-         ProgramData\Bk3D\Update. -->
+         and starts the new service. A full uninstall removes the service, the Update folder,
+         the version marker and the shared logs under ProgramData\Bk3D\logs; the update service
+         also deletes its data under ProgramData\Bk3D\Update. -->
     <CustomAction Id="StopUpdateServiceBeforeInstall" BinaryRef="BkSetupCa" DllEntry="StopUpdateServiceBeforeInstall"
                   Execute="deferred" Impersonate="no" Return="ignore" />
     <SetProperty Id="StopUpdateServiceBeforeInstall" Value="InstallDir=[INSTALLFOLDER]"
@@ -104,6 +104,8 @@
                   Execute="deferred" Impersonate="no" Return="ignore" />
     <SetProperty Id="RemoveUpdateFiles" Value="InstallDir=[INSTALLFOLDER]"
                  Before="RemoveUpdateFiles" Sequence="execute" />
+    <CustomAction Id="RemoveSharedLogs" BinaryRef="BkSetupCa" DllEntry="RemoveSharedLogs"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="ClearUpdateEngineVersion" BinaryRef="BkSetupCa" DllEntry="ClearUpdateEngineVersion"
                   Execute="deferred" Impersonate="no" Return="ignore" />
 
@@ -116,6 +118,8 @@
       <Custom Action="InstallUpdateService" After="InstallFiles"
               Condition="(INSTALLEDUPDATEENGINEVERSION &lt;&gt; &quot;$(var.UpdateEngineVersion)&quot;) OR REINSTALL OR (NOT Installed AND NOT WIX_UPGRADE_DETECTED)" />
       <Custom Action="UninstallUpdateServiceClean" Before="RemoveFiles"
+              Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RemoveSharedLogs" After="UninstallUpdateServiceClean"
               Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="RemoveUpdateFiles" After="RemoveFiles"
               Condition="(REMOVE = &quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />

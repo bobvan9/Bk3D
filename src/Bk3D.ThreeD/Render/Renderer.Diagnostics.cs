@@ -127,7 +127,7 @@ public sealed partial class Renderer
     private const int InteractionSampleCap = 1024;
     private readonly double[] _iaTimes = new double[InteractionSampleCap];
     private int _iaHead, _iaStored, _iaFrames, _iaGpuFrames, _iaCompositedFrames;
-    private double _iaSumMs, _iaMaxMs, _iaMinScale = double.MaxValue, _iaMaxScale;
+    private double _iaSumMs, _iaMaxMs;
     private int _iaOutW, _iaOutH, _iaSs, _iaRasterW, _iaRasterH;
 
     /// <summary>What the renderer is drawing and how it got there, for the host's diagnostic log.</summary>
@@ -176,7 +176,7 @@ public sealed partial class Renderer
             _cssW,
             _cssH,
             _baseDpr,
-            _renderScale,
+            1.0,
             _outW,
             _outH,
             _ss,
@@ -232,8 +232,8 @@ public sealed partial class Renderer
             _cssW,
             _cssH,
             _baseDpr,
-            frames > 0 ? _iaMinScale : 1,
-            frames > 0 ? _iaMaxScale : 1,
+            1.0,
+            1.0,
             _iaOutW,
             _iaOutH,
             _iaSs,
@@ -243,7 +243,7 @@ public sealed partial class Renderer
     }
 
     /// <summary>Called at the end of DrawCore under the gate, so the counters need no lock of their own.</summary>
-    private void RecordInteractionLocked(double ms, double scale)
+    private void RecordInteractionLocked(double ms)
     {
         _iaFrames++;
         _iaSumMs += ms;
@@ -251,8 +251,6 @@ public sealed partial class Renderer
         _iaTimes[_iaHead] = ms;
         _iaHead = (_iaHead + 1) % InteractionSampleCap;
         if (_iaStored < InteractionSampleCap) _iaStored++;
-        if (scale < _iaMinScale) _iaMinScale = scale;
-        if (scale > _iaMaxScale) _iaMaxScale = scale;
         if (_facesOnGpu) _iaGpuFrames++;
         if (GpuComposited) _iaCompositedFrames++;
         _iaOutW = _outW;
@@ -271,8 +269,6 @@ public sealed partial class Renderer
         _iaCompositedFrames = 0;
         _iaSumMs = 0;
         _iaMaxMs = 0;
-        _iaMinScale = double.MaxValue;
-        _iaMaxScale = 0;
         _iaOutW = _outW;
         _iaOutH = _outH;
         _iaSs = _ss;

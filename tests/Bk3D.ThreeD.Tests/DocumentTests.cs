@@ -253,7 +253,7 @@ public class DocumentTests
         Assert.Equal("f3", doc.Features[1].Name);
         Assert.Empty(doc.Blobs);
         Assert.Null(doc.Material);
-        Assert.Equal("#b8c4d2", doc.Color);
+        Assert.Equal("#dedede", doc.Color);
         Assert.Equal(4, doc.NextId);
     }
 

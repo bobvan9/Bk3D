@@ -16,7 +16,7 @@ internal sealed class AppearanceDialog : ThreeDFormDialog
 
     private static readonly (string Hex, string Label)[] Swatches =
     {
-        ("#b8c4d2", "Light steel"), ("#d0d3d8", "Silver"), ("#8e9aa8", "Steel grey"),
+        ("#dedede", "Silver"), ("#d0d3d8", "Cool silver"), ("#8e9aa8", "Steel grey"),
         ("#5d6b7c", "Slate"), ("#3a4452", "Charcoal"), ("#c9b28b", "Sand"),
         ("#d48a4e", "Copper"), ("#c45a4a", "Brick red"), ("#c9a33d", "Brass"),
         ("#6aa36a", "Green"), ("#4f8fc0", "Blue"), ("#7a6bc2", "Violet"),
@@ -26,7 +26,7 @@ internal sealed class AppearanceDialog : ThreeDFormDialog
         ("#2c5aa0", "Navy"), ("#4b3f9e", "Indigo"), ("#cf6fa8", "Pink"),
     };
 
-    private const string DefaultHex = "#b8c4d2";
+    private const string DefaultHex = "#dedede";
     private const string ScopeHint = "Select a part or sub-assembly in the assembly tree to colour only it.";
 
     private readonly ThreeDWorkspace _app;

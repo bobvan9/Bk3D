@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using Bk3D.Update;
 
 namespace Bk3D.App;
 
@@ -45,18 +46,30 @@ internal static class AppInfo
         }
     }
 
-    public static bool OpenLogFolder()
+    public static string AppLogFolder => AppLog.Dir;
+
+    public static string ServiceLogFolder => UpdateServiceDefaults.UpdateLogsDir;
+
+    public static bool OpenLogFolder() => OpenFolder(AppLogFolder, create: true);
+
+    public static bool OpenServiceLogFolder() => OpenFolder(ServiceLogFolder, create: false);
+
+    private static bool OpenFolder(string dir, bool create)
     {
         try
         {
-            var dir = AppLog.Dir;
-            Directory.CreateDirectory(dir);
+            if (create) Directory.CreateDirectory(dir);
+            if (!Directory.Exists(dir))
+            {
+                AppLog.Warn($"Log folder {dir} does not exist.");
+                return false;
+            }
             Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
             return true;
         }
         catch (Exception ex)
         {
-            AppLog.Warn($"Could not open the log folder {AppLog.Dir}.", ex);
+            AppLog.Warn($"Could not open the log folder {dir}.", ex);
             return false;
         }
     }

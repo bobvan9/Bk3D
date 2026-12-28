@@ -472,6 +472,7 @@ internal sealed partial class ThreeDWorkspace : Control
             doc.MeasureAnnotations ??= new();
             doc.MeasureAnnotations.Add(copy);
         }, reason: "annotation");
+        _viewport.BeginAnnotationPlacement(_session.Store.Doc.MeasureAnnotations!.Count - 1);
         return true;
     }
 

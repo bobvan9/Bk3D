@@ -80,7 +80,7 @@ public sealed partial class Renderer
         _faceStateData = src._faceStateData;
         _edgeStateData = src._edgeStateData;
         _faceColorData = src._faceColorData;
-        _fxaaInteractive = src._fxaaInteractive;
+        _fxaaFallback = src._fxaaFallback;
         _fxaaPixels = src._fxaaPixels;
         _lines = src._lines;
         _points = src._points;
@@ -89,6 +89,7 @@ public sealed partial class Renderer
         _boxes = src._boxes;
         _bandActive = true;
         _bandY0 = y0;
+        _edgeBarrier = src._edgeBarrier;
         _bandY1 = y1;
     }
 
@@ -167,6 +168,8 @@ public sealed partial class Renderer
             if (bands < 2) return false;
             var used = bands - 1;
             int Boundary(int k) => k * h / bands;
+            using var barrier = new Barrier(bands);
+            owner._edgeBarrier = barrier;
             for (var i = 0; i < used; i++)
                 _workers[i].CopyFrameState(owner, Boundary(i + 1), Boundary(i + 2));
             for (var i = 0; i < used; i++)
@@ -186,6 +189,7 @@ public sealed partial class Renderer
             finally
             {
                 owner._bandActive = false;
+                owner._edgeBarrier = null;
                 owner._bandY0 = 0;
                 owner._bandY1 = int.MaxValue;
             }

@@ -1,8 +1,8 @@
-// S4: the tail of a GPU frame, which is the supersampling filter and the interactive smoothing run as
-// pixel shaders over the device's own target. What has to hold is that a frame finished that way is the
-// frame the rasteriser's Downsample and Fxaa passes would have produced, that a frame needing one of
-// the software overlay passes still composes the old way against a read-back depth, and that a frame
-// written straight into a publish slot reaches a host whole.
+// S4: the tail of a GPU frame, which is the supersampling filter and the over-budget FXAA fallback
+// run as pixel shaders over the device's own target. What has to hold is that a frame finished that
+// way is the frame the rasteriser's Downsample and Fxaa passes would have produced, that a frame
+// needing one of the software overlay passes still composes the old way against a read-back depth,
+// and that a frame written straight into a publish slot reaches a host whole.
 //
 // The reference is therefore the same backend with its readback forced: that is the frame this one
 // replaced, faces and edge overlay included. Against a fully software picture the two differ by the
@@ -18,18 +18,18 @@ public class GpuResolveTests
 {
     private const int Size = 140;
 
-    /// <summary>Idle frames take the supersampling path, gesture frames the smoothing one; the factor is
-    /// applied after the mode so the effective one is the factor asked for.</summary>
+    /// <summary>Builds a renderer at the requested supersampling factor; the factor is applied after
+    /// the size so the effective one is the factor asked for.</summary>
     private static Renderer Setup(BackendMode mode, int ss, GpuTier? tier = null)
     {
         var r = new Renderer(new RenderTheme()) { Backend = mode };
+        if (tier != null) r.GpuTierOverride = tier;
         r.Camera.SetState(new CameraState(Vec3.Zero, 6, Camera.Views[ViewNames.Isometric], false));
         r.Resize(Size, Size, 1);
         var mesh = GpuBackendTests.CubeWithEdges();
         r.SetModel(mesh, 6, mesh.EdgeIds.Length / 2);
-        r.FxaaInteractive = true;
+        r.FxaaFallback = true;
         r.SuperSample = ss;
-        if (tier != null) r.GpuTierOverride = tier;
         return r;
     }
 
@@ -42,9 +42,9 @@ public class GpuResolveTests
 
     /// <summary>The frame as it looked before the tail moved to the device: the GPU raster read back and
     /// finished by the rasteriser's own passes.</summary>
-    private static uint[] Tail(int ss, GpuTier? tier, bool interactive = false)
+    private static uint[] Tail(int ss, GpuTier? tier)
     {
-        var r = interactive ? SetupInteractive(tier) : Setup(BackendMode.Gpu, ss, tier);
+        var r = Setup(BackendMode.Gpu, ss, tier);
         r.GpuReadbackForced = true;
         var px = Frame(r);
         r.Dispose();
@@ -102,19 +102,20 @@ public class GpuResolveTests
     [Theory]
     [InlineData("warp")]
     [InlineData("hardware")]
-    public void AGestureFrameSmoothsOnTheDevice(string tier)
+    public void AGestureFrameKeepsSupersamplingOnTheDevice(string tier)
     {
-        var want = Tail(1, Tier(tier), interactive: true);
-        var r = SetupInteractive(Tier(tier));
+        var want = Tail(2, Tier(tier));
+        var r = Setup(BackendMode.Gpu, 2, Tier(tier));
+        r.SetInteractive(true);
         var got = Frame(r);
         Assert.True(r.GpuComposited, "the gesture frame came back through the rasteriser");
-        // FXAA's decision of whether an edge is an edge runs on the same numbers here, so the only
-        // difference allowed is the sampler's fixed-point blend weights, which land inside one step.
+        // A gesture frame takes the same supersampling path as a settled frame, so the device's box
+        // filter matches the rasteriser's to within the rounding of the average.
         var (worst, over, n, at) = Compare(want, got);
-        Assert.True(over == 0, $"{over} of {n} smoothed pixels differ by more than one step, worst {worst} at {at}");
-        r.FxaaInteractive = false;
-        var raw = Frame(r);
-        Assert.True(got.Where((p, i) => p != raw[i]).Count() > 20, "the smoothing changed nothing");
+        Assert.True(over == 0, $"{over} of {n} gesture pixels differ by more than one step, worst {worst} at {at}");
+        var flat = Frame(Setup(BackendMode.Gpu, 1, Tier(tier)));
+        Assert.True(got.Where((p, i) => p != flat[i]).Count() > 20,
+            "the gesture frame was not supersampled");
         r.Dispose();
     }
 
@@ -151,16 +152,14 @@ public class GpuResolveTests
     [Fact]
     public void AGestureFrameKeepsItsFullOutputSizeOnTheGpu()
     {
-        // The rasterizer shrinks a gesture frame on a large viewport; the GPU pass draws it at the full
-        // output size, so the host no longer stretches a reduced frame while the part turns.
         var r = new Renderer(new RenderTheme()) { Backend = BackendMode.Gpu, GpuTierOverride = GpuTier.Warp };
         r.Camera.SetState(new CameraState(Vec3.Zero, 6, Camera.Views[ViewNames.Isometric], false));
         var mesh = GpuBackendTests.CubeWithEdges();
         r.SetModel(mesh, 6, mesh.EdgeIds.Length / 2);
-        r.FxaaInteractive = true;
+        r.FxaaFallback = true;
         r.SuperSample = 2;
         r.SetInteractive(true);
-        r.Resize(1000, 800, 2); // 2000 × 1600 = 3.2 MP, above the rasterizer's 2 MP gesture budget
+        r.Resize(1000, 800, 2); // 2000 × 1600 = 3.2 MP of output
         Assert.Equal(2000, r.Width);
         Assert.Equal(1600, r.Height);
         Assert.Equal(2000 * 1600, r.Pixels.Length);

@@ -196,6 +196,7 @@ public sealed partial class Renderer
     // owner for the duration of its band.
     private bool _bandActive;
     private int _bandY0, _bandY1;
+    private Barrier? _edgeBarrier;
 
     public Renderer(RenderTheme theme)
     {
@@ -361,7 +362,7 @@ public sealed partial class Renderer
 
     // ---- frame ----
 
-    private double _cssW = 1, _cssH = 1, _baseDpr = 1, _renderScale = 1;
+    private double _cssW = 1, _cssH = 1, _baseDpr = 1;
     private bool _interactive;
 
     public bool Interactive => _interactive;
@@ -374,36 +375,19 @@ public sealed partial class Renderer
         _cssW = cssW;
         _cssH = cssH;
         _baseDpr = Math.Min(dpr, 2);
-        if (_interactive) _renderScale = InteractiveScale();
         ApplySize();
     }
 
-    // While the user orbits or zooms, interactive frames skip supersampling and get a single-pass
-    // FXAA instead (Renderer.Fxaa.cs). A frame the GPU pass draws keeps its full output size: it is
-    // a few milliseconds there already. Only the software rasterizer draws fewer pixels and lets the
-    // host scale the frame up, once the viewport exceeds this gesture budget.
-    private const double InteractiveCpuPixels = 2_000_000;
-    private const double InteractiveMinScale = 0.5;
-
+    // Interactive frames render at the same resolution and quality as settled frames; the flag only
+    // feeds the gesture diagnostics in the host log.
     public void SetInteractive(bool interactive)
     {
-        if (_interactive == interactive) return;
         _interactive = interactive;
-        _renderScale = interactive ? InteractiveScale() : 1.0;
-        ApplySize();
-    }
-
-    private double InteractiveScale()
-    {
-        if (GpuDrawsInteractive()) return 1.0;
-        var fullPixels = _cssW * _baseDpr * _cssH * _baseDpr;
-        if (fullPixels <= InteractiveCpuPixels) return 1.0;
-        return Math.Max(InteractiveMinScale, Math.Sqrt(InteractiveCpuPixels / fullPixels));
     }
 
     private void ApplyRenderSize()
     {
-        var dpr = _baseDpr * _renderScale;
+        var dpr = _baseDpr;
         Dpr = dpr;
         var ow = Math.Max(1, (int)Math.Round(_cssW * dpr));
         var oh = Math.Max(1, (int)Math.Round(_cssH * dpr));
@@ -550,7 +534,6 @@ public sealed partial class Renderer
             return;
         }
         var interactive = _interactive;
-        var renderScale = _renderScale;
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
@@ -584,7 +567,7 @@ public sealed partial class Renderer
             Volatile.Write(ref _drawing, 0);
             var ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0
                 / System.Diagnostics.Stopwatch.Frequency;
-            if (interactive) RecordInteractionLocked(ms, renderScale);
+            if (interactive) RecordInteractionLocked(ms);
         }
         // A pumped host paints the published buffer, not these arrays, which it may not read while
         // the next frame is being written into them.
@@ -592,13 +575,13 @@ public sealed partial class Renderer
     }
 
     /// <summary>Width of a topological edge and of the section outline, in CSS pixels.</summary>
-    private const double EdgeWidth = 1.5;
+    private const double EdgeWidth = 1.2;
 
     /// <summary>
     /// Flat face push-back in depth units. Only there to keep an exact mesh's edges (pull 0) off
     /// the face plane despite float rounding, so it is kept just above the depth resolution: every
-    /// unit of it is margin a hidden edge loses, and at a grazing view the edge quad's outer half
-    /// already gains millimetres from the face's depth slope across its width.
+    /// unit of it is margin a hidden edge loses. An oblique face's depth slope across the edge
+    /// width is followed by the edge quad itself (DrawSegs), so this term stays flat.
     /// </summary>
     internal const double FacePolyOffset = 2e-6;
 
@@ -691,7 +674,7 @@ public sealed partial class Renderer
                 var ec = flat || wire ? wireCol : edgeCol;
                 if (wire) _depthTest = false;
                 DrawSegs(t, body.EdgePositions, body.EdgeIds, null, new[] { ec[0], ec[1], ec[2], 1.0 },
-                    EdgeWidth, clip, showBody, false, true, 0, EdgePull(body), 0, false, body.EdgePull);
+                    EdgeWidth, clip, showBody, false, true, 0, EdgePull(body), 0, false, body.EdgePull, false, true);
                 if (showBody && GhostEdgeAny())
                 {
                     // Depth-tested against the ghost depth: only edges lying on the surface that won
@@ -702,7 +685,7 @@ public sealed partial class Renderer
                     };
                     _blendEncoded = true;
                     DrawSegs(g, body.EdgePositions, body.EdgeIds, null, new[] { ec[0], ec[1], ec[2], 1.0 },
-                        EdgeWidth, clip, true, false, true, 0, EdgePull(body), 0, false, body.EdgePull, true);
+                        EdgeWidth, clip, true, false, true, 0, EdgePull(body), 0, false, body.EdgePull, true, true);
                     _blendEncoded = false;
                 }
                 // Where the section plane cuts the body, like an edge (line styles show no cap colour).
@@ -718,7 +701,7 @@ public sealed partial class Renderer
             {
                 // Shaded mode still shows hovered/selected edges.
                 DrawSegs(t, body.EdgePositions, body.EdgeIds, null, new[] { 0.0, 0.0, 0.0, 0.0 },
-                    EdgeWidth, clip, true, true, true, 0, EdgePull(body), 0, true, body.EdgePull);
+                    EdgeWidth, clip, true, true, true, 0, EdgePull(body), 0, true, body.EdgePull, false, true);
             }
             if (!showBody && _modelMesh != null)
             {
@@ -1269,7 +1252,7 @@ public sealed partial class Renderer
         return new Col4 { R = Srgb.ToLinear(colors[o]), G = Srgb.ToLinear(colors[o + 1]), B = Srgb.ToLinear(colors[o + 2]), A = colors[o + 3] / 255.0 };
     }
 
-    private void DrawSegs(Target t, float[] positions, float[]? ids, byte[]? colors, double[] color, double width, double[]? clip, bool useState, bool useColor, bool fromColor, double bias, double pull, double dash, bool onlyStates, float[]? pulls = null, bool ghost = false)
+    private void DrawSegs(Target t, float[] positions, float[]? ids, byte[]? colors, double[] color, double width, double[]? clip, bool useState, bool useColor, bool fromColor, double bias, double pull, double dash, bool onlyStates, float[]? pulls = null, bool ghost = false, bool followDepth = false)
     {
         var edgeState = _edgeStateData;
         var sel = Srgb.ToLinear(Theme.Selection);
@@ -1340,7 +1323,14 @@ public sealed partial class Renderer
         }
 
         if (onlyStates) _blend = true;
-        Span<(double X, double Y, double Z, double W, Vec3 World, double Dist)> quads = stackalloc (double, double, double, double, Vec3, double)[4];
+        double[]? slopes = null;
+        if (followDepth && t.Depth.Length > 0 && wDev > 0)
+        {
+            BandSync();
+            slopes = EdgeSlopes(t, positions, ids, pulls, pull, wDev, halfW, halfH, vp, TowardViewer);
+            BandSync();
+        }
+        Span<(double X, double Y, double Z, double W, Vec3 World, double Dist)> quads = stackalloc (double, double, double, double, Vec3, double)[6];
         for (var i = 0; i < count; i++)
         {
             var o = i * 6;
@@ -1366,30 +1356,149 @@ public sealed partial class Renderer
             var dx = sbx - sax; var dy = sby - say;
             var l = Math.Sqrt(dx * dx + dy * dy);
             double dirx = l > 1e-6 ? dx / l : 1, diry = l > 1e-6 ? dy / l : 0;
+            var dzAlong = l > 1e-6 ? (cb.Z / cb.W - ca.Z / ca.W) * 0.5 / l : 0;
             var nrmx = -diry; var nrmy = dirx;
+            double slopeNeg = 0, slopePos = 0;
+            if (slopes != null)
+            {
+                slopeNeg = slopes[i * 2];
+                slopePos = slopes[i * 2 + 1];
+            }
             _segId = ids != null && i * 2 < ids.Length ? (int)(ids[i * 2] + 0.5) : 0;
             _segIndex = i;
-            // Quad corners: (x along the segment 0..1, y across -1..1).
-            for (var k = 0; k < 4; k++)
+            // Quad corners: (x along the segment 0..1, y across -1..1), with a centre row
+            // whose depth stays on the edge's own pulled line while each side follows its
+            // face's slope where the face comes closer towards the viewer.
+            for (var x = 0; x < 2; x++)
             {
-                double xAlong = k >= 2 ? 1 : 0;
-                double side = (k & 1) == 0 ? -1 : 1;
-                var cx = ca.X + (cb.X - ca.X) * xAlong;
-                var cy = ca.Y + (cb.Y - ca.Y) * xAlong;
-                var cz = ca.Z + (cb.Z - ca.Z) * xAlong;
+                double xAlong = x;
+                var cx0 = ca.X + (cb.X - ca.X) * xAlong;
+                var cy0 = ca.Y + (cb.Y - ca.Y) * xAlong;
+                var cz0 = ca.Z + (cb.Z - ca.Z) * xAlong;
                 var cw = ca.W + (cb.W - ca.W) * xAlong;
-                var offx = nrmx * side * wDev * 0.5 + dirx * (xAlong * 2 - 1) * wDev * 0.5;
-                var offy = nrmy * side * wDev * 0.5 + diry * (xAlong * 2 - 1) * wDev * 0.5;
-                cx += offx / halfW * cw;
-                cy += offy / halfH * cw;
-                cz -= bias * cw;
-                quads[k] = (cx, cy, cz, cw, Vec.Lerp(A, B, xAlong), xAlong * l);
+                cz0 += dzAlong * ((xAlong * 2 - 1) * wDev * 0.5) * 2.0 * cw;
+                for (var s = -1; s <= 1; s++)
+                {
+                    double side = s;
+                    var cx = cx0;
+                    var cy = cy0;
+                    var cz = cz0;
+                    if (side != 0)
+                    {
+                        var offx = nrmx * side * wDev * 0.5 + dirx * (xAlong * 2 - 1) * wDev * 0.5;
+                        var offy = nrmy * side * wDev * 0.5 + diry * (xAlong * 2 - 1) * wDev * 0.5;
+                        cx += offx / halfW * cw;
+                        cy += offy / halfH * cw;
+                        if (slopes != null)
+                            cz += (side < 0 ? slopeNeg : slopePos) * wDev * 0.5 * 2.0 * cw;
+                    }
+                    else
+                    {
+                        var offx = dirx * (xAlong * 2 - 1) * wDev * 0.5;
+                        var offy = diry * (xAlong * 2 - 1) * wDev * 0.5;
+                        cx += offx / halfW * cw;
+                        cy += offy / halfH * cw;
+                    }
+                    cz -= bias * cw;
+                    quads[x * 3 + s + 1] = (cx, cy, cz, cw, Vec.Lerp(A, B, xAlong), xAlong * l);
+                }
             }
-            // Triangle strip (0,1,2),(2,1,3): (0,-1),(1,-1),(0,1),(1,1).
-            SegmentTri(t, quads[0], quads[1], quads[2], Frag);
-            SegmentTri(t, quads[2], quads[1], quads[3], Frag);
+            SegmentTri(t, quads[0], quads[1], quads[3], Frag);
+            SegmentTri(t, quads[3], quads[1], quads[4], Frag);
+            SegmentTri(t, quads[1], quads[2], quads[4], Frag);
+            SegmentTri(t, quads[4], quads[2], quads[5], Frag);
         }
         if (onlyStates) _blend = false;
+    }
+
+    private void BandSync()
+    {
+        if (_bandActive && _edgeBarrier is { } barrier) barrier.SignalAndWait(5000);
+    }
+
+    private double[]? EdgeSlopes(Target t, float[] positions, float[]? ids, float[]? pulls, double pull,
+        double wDev, double halfW, double halfH, Mat4 vp, Func<Vec3, double, Vec3> towardViewer)
+    {
+        var count = positions.Length / 6;
+        if (_edgeSlope.Length < count * 2) _edgeSlope = new double[Math.Max(count * 2, 256)];
+        var slopes = _edgeSlope;
+        for (var i = 0; i < count; i++)
+        {
+            slopes[i * 2] = 0;
+            slopes[i * 2 + 1] = 0;
+            var o = i * 6;
+            var segPull = pull;
+            if (pulls is { Length: > 0 } && ids != null && i * 2 < ids.Length)
+            {
+                var pid = (int)(ids[i * 2] + 0.5);
+                if ((uint)pid < (uint)pulls.Length) segPull = pulls[pid];
+            }
+            var ca = Mul(vp, towardViewer(new Vec3(positions[o], positions[o + 1], positions[o + 2]), segPull));
+            var cb = Mul(vp, towardViewer(new Vec3(positions[o + 3], positions[o + 4], positions[o + 5]), segPull));
+            if (ca.W <= 1e-9 || cb.W <= 1e-9) continue;
+            var sax = ca.X / ca.W * halfW; var say = ca.Y / ca.W * halfH;
+            var sbx = cb.X / cb.W * halfW; var sby = cb.Y / cb.W * halfH;
+            var dx = sbx - sax; var dy = sby - say;
+            var l = Math.Sqrt(dx * dx + dy * dy);
+            if (l <= 1e-6) continue;
+            var dirx = dx / l; var diry = dy / l;
+            var mx = (sax + sbx) * 0.5 + halfW;
+            var my = halfH - (say + sby) * 0.5;
+            // Only a face that comes closer towards the viewer can hide the outer half of the line; a
+            // face that recedes outwards is already behind the centreline, so leave that side there.
+            slopes[i * 2] = Math.Min(0, DepthSlope(t, mx, my, diry, dirx));
+            slopes[i * 2 + 1] = Math.Min(0, DepthSlope(t, mx, my, -diry, -dirx));
+        }
+        return slopes;
+    }
+
+    private double DepthSlope(Target t, double mx, double my, double ox, double oy)
+    {
+        Span<double> d = stackalloc double[3];
+        Span<double> z = stackalloc double[3];
+        var n = 0;
+        for (var k = 0; k < 3; k++)
+        {
+            var dist = 1.5 + k;
+            if (SampleDepth(t, mx + ox * dist, my + oy * dist, out var vz))
+            {
+                d[n] = dist;
+                z[n] = vz;
+                n++;
+            }
+        }
+        if (n < 2) return 0;
+        double md = 0, mz = 0;
+        for (var k = 0; k < n; k++) { md += d[k]; mz += z[k]; }
+        md /= n; mz /= n;
+        double num = 0, den = 0;
+        for (var k = 0; k < n; k++)
+        {
+            var dd = d[k] - md;
+            num += dd * (z[k] - mz);
+            den += dd * dd;
+        }
+        return den > 1e-9 ? num / den : 0;
+    }
+
+    private static bool SampleDepth(Target t, double x, double y, out double z)
+    {
+        z = 0;
+        var w = t.W; var h = t.H;
+        if (w <= 0 || h <= 0 || t.Depth.Length < w * h) return false;
+        var gx = x - 0.5; var gy = y - 0.5;
+        var x0 = (int)Math.Floor(gx); var y0 = (int)Math.Floor(gy);
+        if (x0 < 0 || y0 < 0 || x0 >= w || y0 >= h) return false;
+        var x1 = Math.Min(x0 + 1, w - 1); var y1 = Math.Min(y0 + 1, h - 1);
+        var tx = Math.Clamp(gx - x0, 0.0, 1.0); var ty = Math.Clamp(gy - y0, 0.0, 1.0);
+        var z00 = t.Depth[y0 * w + x0];
+        var z10 = t.Depth[y0 * w + x1];
+        var z01 = t.Depth[y1 * w + x0];
+        var z11 = t.Depth[y1 * w + x1];
+        const float Far = 0.99999f;
+        if (z00 >= Far || z10 >= Far || z01 >= Far || z11 >= Far) return false;
+        z = (z00 * (1 - tx) + z10 * tx) * (1 - ty) + (z01 * (1 - tx) + z11 * tx) * ty;
+        return true;
     }
 
     private void SegmentTri(Target t, (double X, double Y, double Z, double W, Vec3 World, double Dist) a,
@@ -1595,10 +1704,9 @@ public sealed partial class Renderer
     private bool _markCaps;
     // A flat push-back for faces, in depth units: separates coplanar passes and lets the edge
     // overlay, which pulls itself towards the viewer by the edge's pull distance (the mesh's chord
-    // tolerance for curved geometry), win on the face it outlines. Deliberately without a slope
-    // term: at a grazing view the depth slope reaches millimetres per pixel, and scaling it pushed
-    // a cover face back past the hidden edges behind it.
+    // tolerance for curved geometry), win on the face it outlines.
     private double _polyUnits;
+    private double[] _edgeSlope = Array.Empty<double>();
     private const int DepthLequal = 0, DepthAlways = 1, DepthGreater = 2;
 
     private void ResetGlState()
@@ -1615,15 +1723,9 @@ public sealed partial class Renderer
         _polyUnits = 0;
     }
 
-    private void EnablePolyOffset(double units)
-    {
-        _polyUnits = units;
-    }
+    private void EnablePolyOffset(double units) => _polyUnits = units;
 
-    private void DisablePolyOffset()
-    {
-        _polyUnits = 0;
-    }
+    private void DisablePolyOffset() => _polyUnits = 0;
 
     // Per-fragment attributes of the triangle being rasterized.
     private Vec3 _aV0, _aV1, _aV2;

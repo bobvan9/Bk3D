@@ -13,9 +13,34 @@ public static partial class TranslationsZh
         m["Delete"] = "删除";
         m["Current"] = "当前";
 
-        // Options: language, theme, tabs and shortcuts.
+        // Options: language, startup window, theme, tabs and shortcuts.
         m["Angle"] = "角度";
         m["Language"] = "语言";
+        m["Language, startup and log folders."] = "语言、启动与日志文件夹。";
+        m["Startup window"] = "启动窗口";
+        m["Screen resolution: {0} × {1}"] = "本机分辨率：{0} × {1}";
+        m["By screen percentage"] = "按屏幕百分比";
+        m["Maximized"] = "最大化";
+        m["Minimized to the tray"] = "最小化到托盘";
+        m["Width"] = "宽度";
+        m["Height"] = "高度";
+        m["Percentage (%)"] = "百分比 (%)";
+        m["Startup size: {0} × {1}"] = "启动窗口大小：{0} × {1}";
+        m["Starts maximized."] = "以最大化启动。";
+        m["Starts minimized to the tray."] = "以最小化到托盘启动。";
+        m["Apply now (adjust the current window)"] = "马上启用（调整现有窗口）";
+        m["On next app launch (keep the current window unchanged)"] = "下次软件启动时启用（现有窗口不变）";
+        m["When to apply"] = "生效时机";
+        m["Used when Bk3D opens its main window. Minimized to the tray applies only when no file is opened; files opened from Explorer or the command line still open a window. New windows opened from a tab (Open in new window) follow the same percentage. If the percentage is smaller than the minimum window size, the window opens at the minimum size instead."] =
+            "打开 Bk3D 主窗口时使用。仅“最小化到托盘”在未打开文件时生效；从资源管理器或命令行打开文件时仍会打开窗口。从标签页“在新窗口中打开”的新窗口也遵循相同的百分比；若百分比换算后的窗口小于最小尺寸，则按最小尺寸打开。";
+        m["Enter a width and height percentage between 10 and 100."] = "请输入 10 到 100 之间的宽度和高度百分比。";
+        m["Could not save the startup window setting."] = "无法保存启动窗口设置。";
+        m["Logs"] = "日志";
+        m["Open app log folder"] = "打开应用日志文件夹";
+        m["Open service log folder"] = "打开服务日志文件夹";
+        m["Could not open the log folder."] = "无法打开日志文件夹。";
+        m["App logs (app.log and crash reports) are kept in your user folder. Service logs share one logs folder that standard users can open read-only without administrator approval."] =
+            "应用日志（app.log 与崩溃报告）保存在当前用户目录；服务日志统一保存在共享 logs 文件夹，普通用户无需管理员权限即可只读打开。";
         m["Takes effect when you click OK."] = "单击“确定”后生效。";
         m["System follows the device setting."] = "系统跟随设备设置。";
         m["Theme"] = "主题";

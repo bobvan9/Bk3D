@@ -35,7 +35,7 @@ public static class Document
             Units = units,
             Decimals = units == UnitSystem.IPS ? 3 : 2,
             Material = null,
-            Color = "#b8c4d2",
+            Color = "#dedede",
             Features = new(),
             Blobs = new(),
             NextId = 1,
@@ -89,11 +89,14 @@ public static class Document
         var decimals = JsonUtil.Number(obj["decimals"]) is { } dn && Js.IsInteger(dn) && dn >= 0 && dn <= 8 ? (int)dn : baseDecimals;
         obj["decimals"] = decimals;
         var color = JsonUtil.Str(obj["color"]);
-        if (color is null || !Regex.IsMatch(color, "^#[0-9a-f]{6}$", RegexOptions.IgnoreCase)) color = "#b8c4d2";
+        var storedOverride = JsonUtil.Bool(obj["colorOverride"]);
+        if (color is null || !Regex.IsMatch(color, "^#[0-9a-f]{6}$", RegexOptions.IgnoreCase)) color = "#dedede";
+        // Older files stored the light-steel default without an override; that default moved to neutral silver.
+        else if (storedOverride is null && string.Equals(color, "#b8c4d2", StringComparison.OrdinalIgnoreCase)) color = "#dedede";
         obj["color"] = color;
         // Older files only stored the colour, which was always used; keep that as an explicit override.
-        var colorOverride = JsonUtil.Bool(obj["colorOverride"])
-            ?? !string.Equals(color, "#b8c4d2", StringComparison.OrdinalIgnoreCase);
+        var colorOverride = storedOverride
+            ?? !string.Equals(color, "#dedede", StringComparison.OrdinalIgnoreCase);
         if (colorOverride) obj["colorOverride"] = true;
         else obj.Remove("colorOverride");
         if (obj["nodeColors"] is JsonObject rawNodeColors)

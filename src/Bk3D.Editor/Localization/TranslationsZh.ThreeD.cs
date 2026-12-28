@@ -387,6 +387,7 @@ public static partial class TranslationsZh
         m["Custom colour"] = "自定义颜色";
         m["Light steel"] = "浅钢色";
         m["Silver"] = "银色";
+        m["Cool silver"] = "冷银色";
         m["Steel grey"] = "钢灰色";
         m["Slate"] = "石板灰";
         m["Charcoal"] = "炭灰色";

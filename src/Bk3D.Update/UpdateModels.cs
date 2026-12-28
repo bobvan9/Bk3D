@@ -47,5 +47,5 @@ public static class UpdateServiceDefaults
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Bk3D", "Update");
     }
 
-    public static string UpdateLogsDir => Path.Combine(UpdateDataRoot(), "logs");
+    public static string UpdateLogsDir => Bk3DLogPaths.Resolve(DataEnvVar);
 }

@@ -325,14 +325,14 @@ public class GpuBackendTests
         Assert.True(gpu.EdgesOnGpu, "the overlay stayed on the rasteriser");
         var (both, onlyCpu, onlyGpu, wrong) = OverlayStats(bare, a, bareGpu, b);
         var framed = Compare(a, b);
-        // Measured on this fixture: the 720 overlay pixels the rasteriser lights on the adapter are
-        // the same 720 the GPU lights, in the same colours (frame worst 1 LSB); the hidden edge
+        // Measured on this fixture: the 600 overlay pixels the rasteriser lights on the adapter are
+        // the same 600 the GPU lights, in the same colours (frame worst 1 LSB); the hidden edge
         // contributes nothing on either side. The cube's three back edges are hovered too, but they
-        // sit behind its faces and stay occluded on both backends. WARP lights 719 of the 720 and
-        // misses the one boundary sample at 87,67 where its fill rule hands the pixel to the face
-        // instead of the line quad — the same rasteriser tie that shows up in the depth test below.
+        // sit behind its faces and stay occluded on both backends. The width is the renderer's 1.2 CSS
+        // pixel edge at 1x; WARP misses a boundary sample where its fill rule hands the pixel to the
+        // face instead of the line quad — the same rasteriser tie that shows up in the depth test below.
         var rimSlack = tier == "warp" ? 1 : 0;
-        Assert.True(both > 700, $"the states only lit {both} shared overlay pixels");
+        Assert.True(both > 550, $"the states only lit {both} shared overlay pixels");
         Assert.True(onlyCpu <= rimSlack, $"{onlyCpu} overlay pixels are missing from the GPU frame");
         Assert.True(onlyGpu == 0, $"{onlyGpu} overlay pixels are lit by the GPU and not the rasteriser");
         Assert.True(wrong == 0, $"{wrong} overlay pixels differ in colour, framed worst {framed.worst}");
@@ -814,7 +814,7 @@ public class GpuBackendTests
         Assert.Equal("gpu", auto.ActiveBackend);
 
         auto.SetInteractive(true);
-        auto.Resize(1000, 800, 2); // 3.2 MP of output, above the rasterizer's gesture budget
+        auto.Resize(1000, 800, 2); // 3.2 MP of output, above the supersampling budget
         Assert.Equal(2000, auto.Width);
         Assert.Equal(1600, auto.Height);
         auto.Draw();

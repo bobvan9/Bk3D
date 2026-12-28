@@ -777,7 +777,7 @@ public class RendererTests
     }
 
     [Fact]
-    public void InteractiveFramesSkipSupersampling()
+    public void InteractiveFramesKeepSupersampling()
     {
         var r = FrontRenderer();
         r.SuperSample = 2;
@@ -787,39 +787,45 @@ public class RendererTests
         r.Draw();
         Assert.Equal(200, r.Width);
         Assert.Equal(200 * 200, r.Pixels.Length);
-        Assert.Equal(0, MixedPixelsAlongColumn(r, 100));
+        Assert.True(MixedPixelsAlongColumn(r, 100) > 0, "interactive frames supersample like settled ones");
+        var moving = r.Pixels.ToArray();
 
         r.SetInteractive(false);
         r.Draw();
         Assert.Equal(200, r.Width);
         Assert.Equal(200 * 200, r.Pixels.Length);
-        Assert.True(MixedPixelsAlongColumn(r, 100) > 0, "idle frames supersample again");
+        Assert.True(moving.AsSpan().SequenceEqual(r.Pixels));
     }
 
     [Fact]
-    public void RasterizerGestureDownscaleStartsAboveThePixelBudget()
+    public void InteractiveFramesKeepFullOutputSize()
     {
         var r = new Renderer(TestTheme()) { Backend = BackendMode.Cpu };
         r.SuperSample = 2;
         r.Camera.SetState(new CameraState(Vec3.Zero, 10, Camera.Views[ViewNames.Front], true));
         r.SetModel(Quad(), 1, 1);
         r.DisplayStyle = DisplayStyles.Shaded;
-
-        // 1200 × 800 is under the 2 MP gesture budget: the rasterizer keeps every pixel.
         r.SetInteractive(true);
+
+        // 1200 × 800 CSS px at dpr 1 is 0.96 MP of output: supersampled 2x to a 2400 × 1600 raster.
         r.Resize(1200, 800, 1);
         Assert.Equal(1200, r.Width);
         Assert.Equal(800, r.Height);
+        var d = r.DiagnosticsSnapshot();
+        Assert.Equal(1, d.RenderScale);
+        Assert.Equal(2, d.SuperSample);
+        Assert.Equal(2400, d.RasterWidth);
+        Assert.Equal(1600, d.RasterHeight);
 
-        // 2000 × 1000 CSS px at dpr 2 is 8 MP of output: scale 0.5, the full budget.
-        r.Resize(2000, 1000, 2);
-        Assert.Equal(2000, r.Width);
-        Assert.Equal(1000, r.Height);
-
-        // 12.8 MP would ask for scale 0.395; the floor keeps half size (still above the old cap).
-        r.Resize(2000, 1600, 2);
-        Assert.Equal(2000, r.Width);
+        // At dpr 2 it is 3.84 MP of output: 2x supersampling no longer fits, but the output stays full size.
+        r.Resize(1200, 800, 2);
+        Assert.Equal(2400, r.Width);
         Assert.Equal(1600, r.Height);
+        d = r.DiagnosticsSnapshot();
+        Assert.Equal(1, d.RenderScale);
+        Assert.Equal(1, d.SuperSample);
+        Assert.Equal(2400, d.RasterWidth);
+        Assert.Equal(1600, d.RasterHeight);
     }
 
     [Fact]
@@ -877,45 +883,69 @@ public class RendererTests
     }
 
     [Fact]
-    public void FxaaSmoothsInteractiveFramesOnly()
+    public void InteractiveFramesSupersampleInsteadOfFxaa()
     {
         var r = TrimetricRenderer();
-        r.FxaaInteractive = true;
+        r.FxaaFallback = true;
         r.SetModel(Quad(), 1, 1);
         r.DisplayStyle = DisplayStyles.Shaded;
-        r.Draw();
-        Assert.Equal(0, MixedPixels(r));
-
-        r.SuperSample = 2;
         r.SetInteractive(true);
         r.Draw();
         Assert.Equal(200, r.Width);
         Assert.Equal(200 * 200, r.Pixels.Length);
-        Assert.True(MixedPixels(r) > 0, "interactive frames are smoothed by FXAA");
+        Assert.Equal(0, MixedPixels(r));
+
+        r.SuperSample = 2;
+        r.Draw();
+        Assert.Equal(200, r.Width);
+        Assert.Equal(200 * 200, r.Pixels.Length);
+        Assert.True(MixedPixels(r) > 0, "interactive frames are smoothed by supersampling, not FXAA");
     }
 
     [Fact]
-    public void FxaaInteractiveParallelBandsMatchSequentialPixels()
+    public void FxaaSmoothsFramesOverTheSuperSampleBudget()
+    {
+        var r = new Renderer(TestTheme()) { Backend = BackendMode.Cpu };
+        r.FxaaFallback = true;
+        r.Camera.SetState(new CameraState(Vec3.Zero, 10, Camera.Views[ViewNames.Trimetric], true));
+        r.Resize(1800, 1800, 1); // 3.24 MP output ×4 would exceed the 12 MP raster budget
+        r.SuperSample = 2;
+        r.SetModel(Quad(), 1, 1);
+        r.DisplayStyle = DisplayStyles.Shaded;
+        r.Draw();
+        Assert.True(MixedPixels(r) > 0, "over-budget frames are smoothed by FXAA");
+        var idle = r.Pixels.ToArray();
+
+        r.SetInteractive(true);
+        r.Draw();
+        Assert.True(MixedPixels(r) > 0, "moving over-budget frames keep the same fallback");
+        Assert.True(idle.AsSpan().SequenceEqual(r.Pixels));
+    }
+
+    [Fact]
+    public void FxaaFallbackParallelBandsMatchSequentialPixels()
     {
         if (!Renderer.ParallelDefault) return;
         Renderer Make()
         {
             var r = new Renderer(TestTheme());
-            r.FxaaInteractive = true;
+            r.FxaaFallback = true;
             r.Camera.SetState(new CameraState(Vec3.Zero, 10, Camera.Views[ViewNames.Trimetric], true));
-            r.Resize(600, 400, 1);
+            r.Resize(1800, 1800, 1); // over the supersampling budget, so FXAA runs
+            r.SuperSample = 2;
             r.SetModel(Quad(), 1, 1);
-            r.DisplayStyle = DisplayStyles.ShadedEdges;
+            r.DisplayStyle = DisplayStyles.Shaded;
             r.SetInteractive(true);
             return r;
         }
         var seq = Make();
         seq.AllowParallel = false;
         seq.Draw();
+        Assert.True(MixedPixels(seq) > 0, "FXAA did not run on the over-budget frame");
         var par = Make();
         par.AllowParallel = true;
         par.Draw();
-        Assert.Equal(600 * 400, seq.Pixels.Length);
+        Assert.Equal(1800 * 1800, seq.Pixels.Length);
         Assert.True(seq.Pixels.SequenceEqual(par.Pixels));
     }
 }

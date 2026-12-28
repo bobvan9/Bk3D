@@ -1,24 +1,30 @@
 namespace Bk3D.ThreeD.Render;
 
-// Interactive frames skip supersampling (the software rasterizer may also draw them at a
-// reduced size, while the GPU pass keeps the full output size); a light single-pass FXAA on
-// the output buffer takes the staircase off their silhouettes while the view moves. Idle
-// frames are supersampled instead and skip this pass.
+// Fallback anti-aliasing for frames that cannot be supersampled: when SuperSample is 2 and the
+// raster target would exceed MaxRasterPixels, the frame stays at 1× and this light single-pass FXAA
+// runs over the output buffer instead of leaving it aliased. Moving and settled frames follow the
+// same rule.
 public sealed partial class Renderer
 {
-    private bool _fxaaInteractive;
+    private bool _fxaaFallback;
     private uint[] _fxaaPixels = Array.Empty<uint>();
 
-    /// <summary>Runs a single-pass FXAA over interactive frames (those not supersampled).</summary>
-    public bool FxaaInteractive
+    /// <summary>Runs a single-pass FXAA on frames that skip supersampling over the raster budget.</summary>
+    public bool FxaaFallback
     {
-        get => _fxaaInteractive;
-        set => _fxaaInteractive = value;
+        get => _fxaaFallback;
+        set => _fxaaFallback = value;
+    }
+
+    private bool WantsFxaa()
+    {
+        if (!_fxaaFallback || _ss != 1) return false;
+        return _superSample > 1 && (long)_outW * _outH * _superSample * _superSample > MaxRasterPixels;
     }
 
     private void Fxaa()
     {
-        if (!_fxaaInteractive || !_interactive || _ss != 1) return;
+        if (!WantsFxaa()) return;
         var w = _outW;
         var h = _outH;
         if (w < 3 || h < 3) return;

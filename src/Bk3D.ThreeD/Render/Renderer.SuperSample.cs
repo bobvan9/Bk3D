@@ -1,12 +1,12 @@
 namespace Bk3D.ThreeD.Render;
 
-// Idle-frame supersampling: a settled frame is rasterised at SuperSample× the
-// output size and box-filtered down into the output buffer, which is what the
-// host presents. Interactive frames stay at 1×: they are smoothed by FXAA and, on the
-// software rasterizer, may be drawn at a reduced size (Renderer.SetInteractive).
+// Frame supersampling: a frame is rasterised at SuperSample× the output size and box-filtered down
+// into the output buffer, which is what the host presents. Moving and settled frames behave the same;
+// when the supersampled target would exceed MaxRasterPixels the frame stays at 1× and may use the FXAA
+// fallback in Renderer.Fxaa.
 public sealed partial class Renderer
 {
-    // Largest raster target the supersampled idle frame may use (colour + depth +
+    // Largest raster target the supersampled frame may use (colour + depth +
     // stencil ≈ 9 bytes per raster pixel): 1080p × 2 fits, 4K × 2 does not.
     private const long MaxRasterPixels = 12_000_000;
 
@@ -16,7 +16,7 @@ public sealed partial class Renderer
     private int _outW = 1, _outH = 1;
     private uint[] _outPixels = new uint[1];
 
-    /// <summary>Idle-frame supersampling factor (1 or 2). Interactive frames always use 1.</summary>
+    /// <summary>Supersampling factor (1 or 2) applied to frames that fit the raster budget.</summary>
     public int SuperSample
     {
         get => _superSample;
@@ -31,7 +31,7 @@ public sealed partial class Renderer
 
     private int EffectiveSuperSample(long outPixels)
     {
-        if (_interactive || _superSample <= 1) return 1;
+        if (_superSample <= 1) return 1;
         return outPixels * _superSample * _superSample <= MaxRasterPixels ? _superSample : 1;
     }
 
@@ -51,7 +51,7 @@ public sealed partial class Renderer
         }
         var n = (uint)(ss * ss);
         var half = n / 2;
-        // Rows are independent and this is the last serial pass of an idle frame: at 2x on a
+        // Rows are independent and this is the last serial pass of a frame: at 2x on a
         // 1600x900 view it costs 8 ms of the 18 ms that frame takes. Same threshold as FXAA,
         // because below it the pool costs more than the rows.
         void Row(int y)

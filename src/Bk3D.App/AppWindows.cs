@@ -18,6 +18,7 @@ internal sealed class AppWindows : IDisposable
     private bool _hintShown;
     private bool _exiting;
     private bool _updateExit;
+    private bool _trayOnly;
     private bool _disposed;
 
     public AppWindows(System.Windows.Application app)
@@ -43,9 +44,29 @@ internal sealed class AppWindows : IDisposable
 
     public int WindowCount => _forms.Count;
 
-    public bool KeepRunning => !_updateExit && _forms.Count > 0;
+    /// <summary>The app stays alive with no windows when startup is minimized to the tray.</summary>
+    public bool KeepRunning => !_updateExit && (_forms.Count > 0 || _trayOnly);
 
-    public void Start(string[] args) => OpenWindow(Program.ResolveStartup(args));
+    public void Start(string[] args)
+    {
+        var startup = Program.ResolveStartup(args);
+        if (startup != null)
+        {
+            OpenWindow(startup);
+            return;
+        }
+        if (StartsInTray(AppStore.LoadStartupWindow()))
+        {
+            _trayOnly = true;
+            AppLog.Info("Started minimized to the tray.");
+            ShowTrayHintOnce();
+            return;
+        }
+        OpenWindow();
+    }
+
+    internal static bool StartsInTray(StartupWindowSettings settings) =>
+        settings.Normalized().Mode == StartupWindowMode.MinimizedToTray;
 
     /// <summary>Called on the pipe listener thread when a later launch handed its command line over.</summary>
     public void OnSecondLaunch(string[] args)
@@ -97,6 +118,7 @@ internal sealed class AppWindows : IDisposable
 
     private MainWindow OpenWindow(string? path = null)
     {
+        _trayOnly = false;
         AppLog.Info(path is { Length: > 0 } p ? $"Open window: {p}" : "Open window");
         var form = new MainWindow(path) { WindowColorIndex = NextWindowColorIndex() };
         if (_lastActive is { Visible: true } anchor)
@@ -124,6 +146,7 @@ internal sealed class AppWindows : IDisposable
     /// </summary>
     internal MainWindow OpenDetachedWindow(Point? screenPoint = null, Form? relativeTo = null)
     {
+        _trayOnly = false;
         AppLog.Info("Open window: detached tab");
         var form = new MainWindow { WindowColorIndex = NextWindowColorIndex() };
         form.StartPosition = FormStartPosition.Manual;

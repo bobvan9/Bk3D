@@ -10,8 +10,9 @@ internal static class ServiceInstaller
     // msiexec on files it downloaded there, so local users must not be able to
     // modify them between verification and installation.
     private const string DataRootSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
-    // Logs are read-only for local users; only SYSTEM and Administrators can modify them.
-    private const string LogsDirSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)";
+    // Logs are read-only for local users; traverse/list access lets standard users
+    // open the shared log folder without administrator approval.
+    private const string LogsDirSddl = "O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;BU)";
 
     public static bool TryEnsureSecureDirectory(UpdateHostPaths paths, Action<string> log)
     {
@@ -38,14 +39,6 @@ internal static class ServiceInstaller
             var directorySecurity = new DirectorySecurity();
             directorySecurity.SetSecurityDescriptorSddlForm(LogsDirSddl);
             new DirectoryInfo(paths.LogsDir).SetAccessControl(directorySecurity);
-            foreach (string name in new[] { "update.log", "update.log.old" })
-            {
-                var file = new FileInfo(Path.Combine(paths.LogsDir, name));
-                if (!file.Exists) continue;
-                var fileSecurity = new FileSecurity();
-                fileSecurity.SetSecurityDescriptorSddlForm(LogsDirSddl);
-                file.SetAccessControl(fileSecurity);
-            }
             return true;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException or PrivilegeNotHeldException or IOException)
@@ -70,6 +63,8 @@ internal static class ServiceInstaller
             string exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "Bk3D.UpdateHost.exe");
             using var scm = new WindowsScm();
             RemoveExisting(scm, log);
+            Bk3DLogPaths.DeleteLegacyLogs(Path.Combine(paths.DataRoot, "logs"), paths.LogsDir, log);
+            Bk3DLogPaths.PruneOldLogs(paths.LogsDir, DateTime.Today, log: log);
             bool created = false;
             try
             {

@@ -18,7 +18,8 @@ internal sealed class AboutDialog : ThreeDFormDialog
     private RectangleF _logoRect, _nameRect, _verRect, _p1Rect, _p2Rect, _p3Rect, _linkRect;
 
     public AboutDialog(Action onNotices) : base(Loc.T("About 3D"), wide: false,
-        new FootSpec(Loc.IsZh ? "打开日志文件夹" : "Open Log Folder", "logs"),
+        new FootSpec(Loc.IsZh ? "打开应用日志" : "Open app logs", "app-logs"),
+        new FootSpec(Loc.IsZh ? "打开服务日志" : "Open service logs", "service-logs"),
         new FootSpec(Loc.IsZh ? "关闭" : "Close", "ok", primary: true))
     {
         _onNotices = onNotices;
@@ -26,9 +27,24 @@ internal sealed class AboutDialog : ThreeDFormDialog
 
     protected override bool OnAction(string value)
     {
-        if (value != "logs") return true;
-        AppInfo.OpenLogFolder();
-        return false;
+        if (value == "app-logs")
+        {
+            OpenLogs(AppInfo.OpenLogFolder());
+            return false;
+        }
+        if (value == "service-logs")
+        {
+            OpenLogs(AppInfo.OpenServiceLogFolder());
+            return false;
+        }
+        return true;
+    }
+
+    private void OpenLogs(bool opened)
+    {
+        if (!opened)
+            MessageBox.Show(this, Loc.T("Could not open the log folder."), Loc.T("Logs"),
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     protected override void OnHit(string id)

@@ -1,5 +1,6 @@
-// Options dialog: General (language), Theme and 3D settings in the shared
-// navigation-rail layout. Only the options the standalone Bk3D app needs.
+// Options dialog: General (language, startup window, logs), Theme and 3D
+// settings in the shared navigation-rail layout. Only the options the
+// standalone Bk3D app needs.
 
 using System.Globalization;
 using Bk3D.Editor;
@@ -14,19 +15,29 @@ internal sealed record OptionsDialogActions(
     Func<ThreeDSettings> GetThreeD,
     Action<ThreeDSettings> SetThreeD,
     Func<IReadOnlyDictionary<ModuleKind, int>, bool>? SaveIdleTabMinutes = null,
-    Func<IReadOnlyDictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>>, bool>? SaveModuleShortcuts = null);
+    Func<IReadOnlyDictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>>, bool>? SaveModuleShortcuts = null,
+    Action<StartupWindowSettings>? ApplyStartupWindow = null);
 
 internal sealed class OptionsDialog : ShellDialog
 {
     private readonly OptionsDialogActions _actions;
     private readonly RadioButton _system, _light, _dark;
     private readonly RadioButton _langEn, _langZh;
+    private readonly StartupWindowSettings _startupInitial;
+    private readonly RadioButton _startupPercent, _startupMaximized, _startupTray;
+    private readonly TextBox _startupWidth, _startupHeight;
+    private readonly RadioButton _startupApplyNow, _startupApplyNextLaunch;
+    private readonly Label _startupSizeLabel;
+    private bool _startupApplyChoiceChanged;
+    private StartupWindowSettings? _startupWindowToApply;
     private readonly ComboBox _units, _quality;
     private readonly CheckBox _zoom;
     private readonly SettingsFrame _frame;
     private readonly Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyBox>> _shortcutBoxes = new();
     private readonly Dictionary<ModuleKind, TextBox> _idleTabMinutes = new();
     private readonly Dictionary<ModuleKind, int> _moduleTabIndex = new();
+
+    internal StartupWindowSettings? StartupWindowToApply => _startupWindowToApply;
 
     private OptionsDialog(ThemeMode theme, OptionsDialogActions actions)
         : base("Options", 580)
@@ -49,9 +60,95 @@ internal sealed class OptionsDialog : ShellDialog
         langRow.Controls.Add(_langEn);
         langRow.Controls.Add(_langZh);
         var langHint = SettingsUi.Hint("Takes effect when you click OK.", SettingsUi.CardInnerWidth);
+        var openAppLogs = Dlg.SmallButton("Open app log folder");
+        openAppLogs.Click += (_, _) => OpenLogFolder(service: false);
+        var openServiceLogs = Dlg.SmallButton("Open service log folder");
+        openServiceLogs.Click += (_, _) => OpenLogFolder(service: true);
+        var logsRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            WrapContents = false,
+            Margin = new Padding(0),
+        };
+        logsRow.Controls.Add(openAppLogs);
+        logsRow.Controls.Add(openServiceLogs);
+        var logsHint = SettingsUi.Hint(LogsHint, SettingsUi.CardInnerWidth);
+
+        _startupInitial = AppStore.LoadStartupWindow().Normalized();
+        var physical = Screen.PrimaryPhysicalSize();
+        var resolutionLabel = Dlg.Label(Loc.F("Screen resolution: {0} × {1}", physical.Width, physical.Height));
+        resolutionLabel.Margin = new Padding(0, 0, 0, 4);
+        _startupPercent = Dlg.Radio("By screen percentage", _startupInitial.Mode == StartupWindowMode.Percent);
+        _startupMaximized = Dlg.Radio("Maximized", _startupInitial.Mode == StartupWindowMode.Maximized);
+        _startupTray = Dlg.Radio("Minimized to the tray", _startupInitial.Mode == StartupWindowMode.MinimizedToTray);
+        var startupModeRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            WrapContents = true,
+            Margin = new Padding(0, 2, 0, 4),
+        };
+        startupModeRow.Controls.Add(_startupPercent);
+        startupModeRow.Controls.Add(_startupMaximized);
+        startupModeRow.Controls.Add(_startupTray);
+        _startupWidth = Dlg.Input(FormatPercent(_startupInitial.WidthPercent), 110);
+        _startupWidth.Margin = new Padding(0, 2, 12, 2);
+        _startupHeight = Dlg.Input(FormatPercent(_startupInitial.HeightPercent), 110);
+        _startupHeight.Margin = new Padding(0, 2, 0, 2);
+        var widthCaption = Dlg.Label("Width", muted: true);
+        widthCaption.Margin = new Padding(0, 6, 8, 0);
+        var heightCaption = Dlg.Label("Height", muted: true);
+        heightCaption.Margin = new Padding(0, 6, 8, 0);
+        var startupPercentRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            WrapContents = false,
+            Margin = new Padding(0),
+        };
+        startupPercentRow.Controls.Add(widthCaption);
+        startupPercentRow.Controls.Add(_startupWidth);
+        startupPercentRow.Controls.Add(heightCaption);
+        startupPercentRow.Controls.Add(_startupHeight);
+        var startupPercentField = SettingsUi.Field("Percentage (%)", startupPercentRow, null, out _);
+        _startupSizeLabel = Dlg.Label("", muted: true);
+        _startupSizeLabel.Margin = new Padding(0, 2, 0, 2);
+        _startupApplyNow = Dlg.Radio("Apply now (adjust the current window)", true);
+        _startupApplyNextLaunch = Dlg.Radio("On next app launch (keep the current window unchanged)", false);
+        var startupApplyLabel = Dlg.Label("When to apply", muted: true);
+        startupApplyLabel.Margin = new Padding(0, 0, 0, 2);
+        var startupApplyRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top,
+            WrapContents = true,
+            Margin = new Padding(0, 0, 0, 2),
+        };
+        startupApplyRow.Controls.Add(_startupApplyNow);
+        startupApplyRow.Controls.Add(_startupApplyNextLaunch);
+        _startupApplyNow.CheckedChanged += (_, _) => _startupApplyChoiceChanged = true;
+        _startupApplyNextLaunch.CheckedChanged += (_, _) => _startupApplyChoiceChanged = true;
+        var startupWindowHint = SettingsUi.Hint(
+            "Used when Bk3D opens its main window. Minimized to the tray applies only when no file is opened; files opened from Explorer or the command line still open a window. New windows opened from a tab (Open in new window) follow the same percentage. If the percentage is smaller than the minimum window size, the window opens at the minimum size instead.",
+            SettingsUi.CardInnerWidth);
+        _startupPercent.CheckedChanged += (_, _) => UpdateStartupWindowControls();
+        _startupMaximized.CheckedChanged += (_, _) => UpdateStartupWindowControls();
+        _startupTray.CheckedChanged += (_, _) => UpdateStartupWindowControls();
+        _startupWidth.TextChanged += (_, _) => UpdateStartupWindowPreview();
+        _startupHeight.TextChanged += (_, _) => UpdateStartupWindowPreview();
+        UpdateStartupWindowControls();
+
         var pageGeneral = SettingsUi.Page(
-            SettingsUi.PageHeader("General", "Language."),
-            SettingsUi.Card("Language", langRow, langHint));
+            SettingsUi.PageHeader("General", "Language, startup and log folders."),
+            SettingsUi.Card("Language", langRow, langHint),
+            SettingsUi.Card("Startup window", resolutionLabel, startupModeRow, startupPercentField, _startupSizeLabel,
+                SettingsUi.Divider(8, 8), startupApplyLabel, startupApplyRow, startupWindowHint),
+            SettingsUi.Card("Logs", logsRow, logsHint));
 
         _system = Dlg.Radio("System", theme == Bk3D.App.Chrome.ThemeMode.System);
         _light = Dlg.Radio("Light", theme == Bk3D.App.Chrome.ThemeMode.Light);
@@ -106,6 +203,8 @@ internal sealed class OptionsDialog : ShellDialog
         using var dlg = new OptionsDialog(theme, actions);
         if (owner == null) dlg.StartPosition = FormStartPosition.CenterScreen;
         dlg.ShowDialog(owner);
+        if (dlg.StartupWindowToApply is { } startupWindow)
+            actions.ApplyStartupWindow?.Invoke(startupWindow);
     }
 
     private static HotkeyBox NewHotkeyBox(HotkeyGesture current, HotkeyGesture fallback) =>
@@ -182,8 +281,85 @@ internal sealed class OptionsDialog : ShellDialog
         return AppStore.NormalizeIdleTabMinutes(minutes);
     }
 
+    private void OpenLogFolder(bool service)
+    {
+        bool opened = service ? AppInfo.OpenServiceLogFolder() : AppInfo.OpenLogFolder();
+        if (!opened)
+            MessageBox.Show(this, Loc.T("Could not open the log folder."), Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
+    private const string LogsHint =
+        "App logs (app.log and crash reports) are kept in your user folder. Service logs share one logs folder that standard users can open read-only without administrator approval.";
+
+    private static string FormatPercent(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static bool TryParseStartupPercent(string text, out double percent) =>
+        double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out percent) &&
+        double.IsFinite(percent) &&
+        percent >= StartupWindowSettings.MinPercent &&
+        percent <= StartupWindowSettings.MaxPercent;
+
+    private void UpdateStartupWindowControls()
+    {
+        var editPercent = _startupPercent.Checked;
+        _startupWidth.Enabled = editPercent;
+        _startupHeight.Enabled = editPercent;
+        UpdateStartupWindowPreview();
+    }
+
+    private void UpdateStartupWindowPreview()
+    {
+        if (_startupMaximized.Checked)
+        {
+            _startupSizeLabel.Text = Loc.T("Starts maximized.");
+            return;
+        }
+        if (_startupTray.Checked)
+        {
+            _startupSizeLabel.Text = Loc.T("Starts minimized to the tray.");
+            return;
+        }
+        if (!TryParseStartupPercent(_startupWidth.Text, out var widthPercent) ||
+            !TryParseStartupPercent(_startupHeight.Text, out var heightPercent))
+        {
+            _startupSizeLabel.Text = Loc.T("Enter a width and height percentage between 10 and 100.");
+            return;
+        }
+        var physical = Screen.PrimaryPhysicalSize();
+        _startupSizeLabel.Text = Loc.F(
+            "Startup size: {0} × {1}",
+            (int)Math.Round(physical.Width * widthPercent / 100.0),
+            (int)Math.Round(physical.Height * heightPercent / 100.0));
+    }
+
     private bool Apply()
     {
+        _startupWindowToApply = null;
+        var startupWidth = _startupInitial.WidthPercent;
+        var startupHeight = _startupInitial.HeightPercent;
+        if (_startupPercent.Checked)
+        {
+            if (!TryParseStartupPercent(_startupWidth.Text, out startupWidth) ||
+                !TryParseStartupPercent(_startupHeight.Text, out startupHeight))
+            {
+                MessageBox.Show(this, Loc.T("Enter a width and height percentage between 10 and 100."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _frame.Select(0);
+                _startupWidth.Focus();
+                return false;
+            }
+        }
+        else
+        {
+            if (TryParseStartupPercent(_startupWidth.Text, out var validWidth)) startupWidth = validWidth;
+            if (TryParseStartupPercent(_startupHeight.Text, out var validHeight)) startupHeight = validHeight;
+        }
+        var startupMode = _startupMaximized.Checked ? StartupWindowMode.Maximized
+            : _startupTray.Checked ? StartupWindowMode.MinimizedToTray
+            : StartupWindowMode.Percent;
+        var startupWindow = new StartupWindowSettings(startupMode, startupWidth, startupHeight).Normalized();
+
         var shortcuts = new Dictionary<ModuleKind, Dictionary<ModuleShortcutAction, HotkeyGesture>>();
         foreach (var (module, boxes) in _shortcutBoxes)
         {
@@ -219,6 +395,17 @@ internal sealed class OptionsDialog : ShellDialog
             InvertZoom = _zoom.Checked,
         };
 
+        if (startupWindow != _startupInitial)
+        {
+            if (!AppStore.SaveStartupWindow(startupWindow))
+            {
+                MessageBox.Show(this, Loc.T("Could not save the startup window setting."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _frame.Select(0);
+                return false;
+            }
+        }
+
         if (_idleTabMinutes.Count > 0)
         {
             var minutes = new Dictionary<ModuleKind, int>();
@@ -246,6 +433,8 @@ internal sealed class OptionsDialog : ShellDialog
         _actions.SetLanguage(_langZh.Checked ? Lang.Zh : Lang.En);
         _actions.SetTheme(_system.Checked ? Bk3D.App.Chrome.ThemeMode.System : _light.Checked ? Bk3D.App.Chrome.ThemeMode.Light : Bk3D.App.Chrome.ThemeMode.Dark);
         _actions.SetThreeD(next);
+        if (_startupApplyNow.Checked && (startupWindow != _startupInitial || _startupApplyChoiceChanged))
+            _startupWindowToApply = startupWindow;
         return true;
     }
 }

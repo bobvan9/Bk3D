@@ -162,7 +162,7 @@ public class RenderDiagnosticsTests
         var mesh = GpuBackendTests.CubeWithEdges();
         var r = new Renderer(new RenderTheme()) { Backend = BackendMode.Auto };
         r.Camera.SetState(new CameraState(Vec3.Zero, 6, Camera.Views[ViewNames.Front], true));
-        r.Resize(1000, 800, 2); // 3.2 MP above the software gesture budget
+        r.Resize(1000, 800, 2);
         r.SetModel(mesh, 6, 12);
         r.SetInteractive(true);
         r.TakeInteractionDiagnostics();
@@ -180,13 +180,13 @@ public class RenderDiagnosticsTests
         Assert.True(s.MedianMs > 0);
         Assert.True(s.P95Ms >= s.MedianMs);
         Assert.True(s.MaxMs >= s.P95Ms);
-        Assert.True(s.MinScale is > 0.79 and < 0.80, $"scale {s.MinScale}");
-        Assert.Equal(s.MinScale, s.MaxScale);
+        Assert.Equal(1, s.MinScale);
+        Assert.Equal(1, s.MaxScale);
         Assert.Equal(1, s.SuperSample);
         Assert.Equal(s.OutputWidth, s.RasterWidth);
         Assert.Equal(s.OutputHeight, s.RasterHeight);
-        Assert.Equal(1581, s.OutputWidth);
-        Assert.Equal(1265, s.OutputHeight);
+        Assert.Equal(2000, s.OutputWidth);
+        Assert.Equal(1600, s.OutputHeight);
         Assert.Equal(mesh.Indices.Length / 3, s.Triangles);
         Assert.Equal("skipped-small-model", s.BackendState);
         Assert.Equal("auto", s.Backend);
@@ -197,8 +197,8 @@ public class RenderDiagnosticsTests
         Assert.Contains("style=shadedEdges showEdges=on section=off preview=off", line);
         Assert.Contains("batches=lines:0,points:0,tri:0,solid:0", line);
         Assert.Contains("backend=auto state=skipped-small-model", line);
-        Assert.Contains("css=1000x800 dpr=2 scale=0.79", line);
-        Assert.Contains("out=1581x1265 ss=1 raster=1581x1265", line);
+        Assert.Contains("css=1000x800 dpr=2 scale=1", line);
+        Assert.Contains("out=2000x1600 ss=1 raster=2000x1600", line);
         Assert.Contains("pump=off", line);
 
         Assert.Null(r.TakeInteractionDiagnostics());

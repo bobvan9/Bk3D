@@ -174,7 +174,7 @@ public class PartDocument
     /// <summary>Decimal places shown for lengths.</summary>
     public int Decimals { get; set; } = 2;
     public MaterialRef? Material { get; set; }
-    public string Color { get; set; } = "#b8c4d2";
+    public string Color { get; set; } = "#dedede";
     /// <summary>True when <see cref="Color"/> was chosen in Appearance and overrides colors imported with the file.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ColorOverride { get; set; }

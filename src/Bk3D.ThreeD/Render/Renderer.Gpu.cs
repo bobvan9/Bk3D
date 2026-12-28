@@ -147,7 +147,7 @@ public sealed partial class Renderer
         {
             var n = cut.Length / 6;
             _gpuEdges.Render(_gpu!, cut, FillEdgeCols(n, Linear(Theme.Edge, 1f)), n,
-                GpuEdgeConst.From(_cam, _width, _height, EdgeWidth * RasterDpr, EdgePull(mesh), null));
+                GpuEdgeConst.From(_cam, _width, _height, EdgeWidth * RasterDpr, EdgePull(mesh), null, false));
         }
         return true;
     }
@@ -234,23 +234,6 @@ public sealed partial class Renderer
         if (Backend == BackendMode.Cpu) return false;
         if (Backend == BackendMode.Auto && _gpuUnavailable) return false;
         return GpuEligible();
-    }
-
-    /// <summary>Whether the GPU pass will draw the coming interactive frame, so that it can keep its
-    /// full output size. Unlike <see cref="GpuEligible"/> this is safe to ask from the host thread: it
-    /// does not claim the device thread latch.</summary>
-    private bool GpuDrawsInteractive()
-    {
-        if (Backend == BackendMode.Cpu) return false;
-        if (Backend == BackendMode.Auto && _gpuUnavailable) return false;
-        if (Lost || _bandActive || HasPreviewBody) return false;
-        if (DisplayStyle != DisplayStyles.ShadedEdges && DisplayStyle != DisplayStyles.Shaded) return false;
-        if (Backend != BackendMode.Auto) return true;
-        // The cost floor is measured on the output size the software fallback would have shrunk.
-        var m = _modelMesh;
-        if (m is null || m.Indices.Length < 3 || m.Positions.Length < 9) return false;
-        var fullPixels = _cssW * _baseDpr * _cssH * _baseDpr;
-        return m.Indices.Length / 3 >= GpuMinTris && fullPixels >= GpuMinPixels;
     }
 
     private bool GpuEligible()

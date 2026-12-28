@@ -58,6 +58,25 @@ public static class EngineHostActions
     }
 
     [CustomAction]
+    public static ActionResult RemoveSharedLogs(Session session)
+    {
+        try
+        {
+            string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (string.IsNullOrWhiteSpace(common)) return ActionResult.Success;
+            string logs = Path.Combine(common, "Bk3D", "logs");
+            if (!Directory.Exists(logs)) return ActionResult.Success;
+            Directory.Delete(logs, recursive: true);
+            session.Log("remove shared logs: removed " + logs);
+        }
+        catch (Exception ex)
+        {
+            session.Log("remove shared logs: could not remove shared service logs: " + ex.Message);
+        }
+        return ActionResult.Success;
+    }
+
+    [CustomAction]
     public static ActionResult ClearUpdateEngineVersion(Session session)
     {
         try
