@@ -31,7 +31,7 @@ internal sealed partial class ThreeDWorkspace
                 Panels =
                 {
                     Panel("Position", ("centerOrigin", true), ("alignToXy", true), ("rotateZ", true)),
-                    Panel("Scale", ("scaleUp", true), ("scaleDown", true), ("scaleRatio", true)),
+                    Panel("Scale", ("scaleUp", false), ("scaleDown", false), ("scaleRatio", true)),
                     Panel("Appearance", ("material", true), ("appearance", true)),
                     Panel("Measure",
                         ("measure", true), ("quickMeasure", true), ("envelopeBox", true),

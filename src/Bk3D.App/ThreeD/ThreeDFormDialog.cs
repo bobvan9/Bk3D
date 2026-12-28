@@ -4,6 +4,7 @@
 
 using System.Drawing.Drawing2D;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Bk3D.App.Chrome;
 using Bk3D.Editor;
 using MenuItem = Bk3D.App.Chrome.MenuItem;
@@ -20,6 +21,12 @@ internal abstract class ThreeDFormDialog : Form
     private const float FootPadTop = 10;
     private const float FootPadBottom = 14;
     private const float ScrollStep = 48;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOACTIVATE = 0x0010;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
 
     protected sealed class FootSpec
     {
@@ -118,6 +125,21 @@ internal abstract class ThreeDFormDialog : Form
         base.OnShown(e);
         Relayout();
         OnDialogShown();
+        ReassertTopmost();
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        ReassertTopmost();
+    }
+
+    private void ReassertTopmost()
+    {
+        if (!Topmost || !IsHandleCreated) return;
+        var hwnd = Hwnd;
+        if (hwnd != IntPtr.Zero)
+            SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)

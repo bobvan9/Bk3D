@@ -126,6 +126,10 @@ internal sealed class ThreeDViewport : Control
     private bool pmiBatchesApplied;
     private LineBatch? pmiLineBatch;
     private TriBatch? pmiTriBatch;
+    private string sectionCapKey = "";
+    private float[]? sectionCapTris;
+    private float[]? sectionCapApplied;
+    private bool modelPartial;
     /// <summary>The point last picked in the view.</summary>
     public Vec3? LastPoint { get; private set; }
 
@@ -216,6 +220,11 @@ internal sealed class ThreeDViewport : Control
         });
         LastPoint = null;
         rehover.Stop();
+        modelPartial = false;
+        sectionCapKey = "";
+        sectionCapTris = null;
+        sectionCapApplied = null;
+        renderer.SectionCap = null;
     }
 
     /// <summary>Notifies the workspace that selection (not only hover) changed.</summary>
@@ -314,6 +323,10 @@ internal sealed class ThreeDViewport : Control
     internal void ShowCache(AssemblyModel.DisplayPreview preview, bool keepView = false)
     {
         ShowingCache = true;
+        modelPartial = true;
+        sectionCapKey = "";
+        sectionCapTris = null;
+        ApplySectionCap(null);
         SetLoading(true);
         var cam = renderer.Camera;
         cam.StopAnimation();
@@ -331,6 +344,8 @@ internal sealed class ThreeDViewport : Control
     {
         if (annotationDrag != null) EndAnnotationDrag(cancelled: true);
         ShowingCache = false;
+        modelPartial = false;
+        ApplySectionCap(null);
         renderer.SetModel(null, 0, 0);
         renderer.Camera.SceneRadius = 100;
         RefreshStates();
@@ -344,6 +359,8 @@ internal sealed class ThreeDViewport : Control
     public void SyncModel(bool settleFit, bool isPartial = false)
     {
         ShowingCache = false;
+        modelPartial = isPartial;
+        ApplySectionCap(SectionCapFor(isPartial));
         renderer.SetModel(session.Mesh, session.Faces.Count, session.Edges.Count, isPartial);
         if (!isPartial)
         {
@@ -453,14 +470,161 @@ internal sealed class ThreeDViewport : Control
         Invalidate();
     }
 
-    /// <summary>Planes and origin.</summary>
+    /// <summary>Section highlights, planes and origin.</summary>
     private void DrawReferenceGeometry(bool hoverOnly)
     {
+        SyncSectionCap();
+        DrawSectionOverlay();
         DrawPlanes();
         originSel = session.Selection.Has(SelItem.Origin()) || session.Selection.Hover?.Kind == SelKinds.Origin;
         DrawOrigin();
         DrawPmi();
         renderer.RequestRender();
+    }
+
+    /// <summary>Flattens the exact cut-face triangles of the active section into the renderer's cap.</summary>
+    private float[]? SectionCapFor(bool partial)
+    {
+        var sp = renderer.Section;
+        if (sp == null || partial || ShowingCache || session.Mesh == null)
+        {
+            sectionCapKey = "";
+            sectionCapTris = null;
+            return null;
+        }
+        var token = session.SectionTokenNow(sp);
+        if (token.Length == 0)
+        {
+            sectionCapKey = "";
+            sectionCapTris = null;
+            return null;
+        }
+        if (sectionCapKey == token && sectionCapTris != null) return sectionCapTris;
+        sectionCapKey = "";
+        sectionCapTris = null;
+        var model = session.SectionFor(sp);
+        if (model == null || model.Faces.Count == 0) return null;
+        var total = 0;
+        foreach (var face in model.Faces)
+        {
+            var t = face.Triangles;
+            if (t.Length < 9 || t.Length % 9 != 0) return null;
+            total += t.Length;
+        }
+        if (total < 9) return null;
+        var tris = new float[total];
+        var offset = 0;
+        foreach (var face in model.Faces)
+        {
+            Array.Copy(face.Triangles, 0, tris, offset, face.Triangles.Length);
+            offset += face.Triangles.Length;
+        }
+        sectionCapKey = token;
+        sectionCapTris = tris;
+        return tris;
+    }
+
+    private void SyncSectionCap() => ApplySectionCap(SectionCapFor(modelPartial));
+
+    private void ApplySectionCap(float[]? cap)
+    {
+        if (ReferenceEquals(sectionCapApplied, cap)) return;
+        sectionCapApplied = cap;
+        renderer.SectionCap = cap;
+    }
+
+    private void DrawSectionOverlay()
+    {
+        var theme = renderer.Theme;
+        List<(SelItem Item, bool Hover)>? wanted = null;
+        void Consider(SelItem? it, bool hover)
+        {
+            if (it == null || !SelItem.IsSectionKind(it.Kind)) return;
+            (wanted ??= new()).Add((it, hover));
+        }
+        foreach (var it in session.Selection.Items) Consider(it, false);
+        Consider(session.Selection.Hover, true);
+        foreach (var it in ExtraHighlights()) Consider(it, false);
+        void Clear()
+        {
+            renderer.SetTris("sectionFill", null);
+            renderer.SetLines("sectionEdges", null);
+        }
+        if (wanted == null || renderer.Section is not { } sp) { Clear(); return; }
+        var model = session.SectionFor(sp);
+        if (model == null || !model.HasGeometry) { Clear(); return; }
+        var token = session.SectionToken(model);
+        var selFaces = new HashSet<int>();
+        var selEdges = new HashSet<int>();
+        var hoverFace = -1;
+        var hoverEdge = -1;
+        foreach (var (it, hover) in wanted)
+        {
+            if (it.SectionKey != token) continue;
+            if (it.Kind == SelKinds.SectionFace)
+            {
+                if (hover) { if (hoverFace < 0) hoverFace = it.Index; }
+                else selFaces.Add(it.Index);
+            }
+            else if (it.Kind == SelKinds.SectionEdge)
+            {
+                if (hover) { if (hoverEdge < 0) hoverEdge = it.Index; }
+                else selEdges.Add(it.Index);
+            }
+        }
+        var triPos = new List<float>();
+        var triCol = new List<byte>();
+        void AddFill(int idx, double[] c, byte alpha)
+        {
+            if (idx < 0 || idx >= model.Faces.Count) return;
+            var tris = model.Faces[idx].Triangles;
+            if (tris.Length == 0) return;
+            var r = (byte)Math.Round(c[0] * 255);
+            var g = (byte)Math.Round(c[1] * 255);
+            var b = (byte)Math.Round(c[2] * 255);
+            for (var i = 0; i + 2 < tris.Length; i += 3)
+            {
+                triPos.Add(tris[i]); triPos.Add(tris[i + 1]); triPos.Add(tris[i + 2]);
+                triCol.Add(r); triCol.Add(g); triCol.Add(b); triCol.Add(alpha);
+            }
+        }
+        foreach (var idx in selFaces) AddFill(idx, selectionColor, 64);
+        if (hoverFace >= 0 && !selFaces.Contains(hoverFace)) AddFill(hoverFace, theme.Hover, 90);
+        renderer.SetTris("sectionFill", triPos.Count > 0
+            ? new TriBatch { Positions = triPos.ToArray(), Colors = triCol.ToArray(), Depth = "test", Order = 1 }
+            : null);
+
+        var linePos = new List<float>();
+        var lineCol = new List<byte>();
+        void AddEdge(int idx, double[] c)
+        {
+            if (idx < 0 || idx >= model.Edges.Count) return;
+            var e = model.Edges[idx];
+            var r = (byte)Math.Round(c[0] * 255);
+            var g = (byte)Math.Round(c[1] * 255);
+            var b = (byte)Math.Round(c[2] * 255);
+            void Seg(Vec3 a, Vec3 bb)
+            {
+                linePos.Add((float)a.X); linePos.Add((float)a.Y); linePos.Add((float)a.Z);
+                linePos.Add((float)bb.X); linePos.Add((float)bb.Y); linePos.Add((float)bb.Z);
+                lineCol.Add(r); lineCol.Add(g); lineCol.Add(b); lineCol.Add(255);
+                lineCol.Add(r); lineCol.Add(g); lineCol.Add(b); lineCol.Add(255);
+            }
+            foreach (var poly in e.Polylines)
+            {
+                for (var i = 0; i + 1 < poly.Length; i++) Seg(poly[i], poly[i + 1]);
+                if (e.Closed && e.Polylines.Count == 1 && poly.Length > 2) Seg(poly[^1], poly[0]);
+            }
+        }
+        foreach (var idx in selEdges) AddEdge(idx, selectionColor);
+        if (hoverEdge >= 0 && !selEdges.Contains(hoverEdge)) AddEdge(hoverEdge, theme.Hover);
+        renderer.SetLines("sectionEdges", linePos.Count > 0
+            ? new LineBatch
+            {
+                Positions = linePos.ToArray(), Colors = lineCol.ToArray(), Width = 2.0, Depth = "test", Order = 8,
+                Clip = false, Bias = 1e-4,
+            }
+            : null);
     }
 
     private void DrawPmi()
@@ -542,7 +706,7 @@ internal sealed class ThreeDViewport : Control
         var model = ShowPmi ? pmiWorldModel : null;
         if (model == null || model.Texts.Count == 0) return;
         var vp = renderer.Camera.ViewProj();
-        var font = ChromeStyle.Ui(12f, true);
+        var font = ChromeStyle.Ui(14f);
         var fg = ThreeDTheme.Color("--warning");
         var bg = ThreeDTheme.Color("--panel", 225);
         var border = ThreeDTheme.Color("--border-strong", 210);
@@ -581,7 +745,7 @@ internal sealed class ThreeDViewport : Control
         var doc = session.Store.Doc;
         var camera = renderer.Camera;
         var color = ThreeDTheme.Color("--selection");
-        var font = ChromeStyle.Ui(12f, true);
+        var font = ChromeStyle.Ui(14f);
         if (doc.EnvelopeBox && session.Bbox is { } box)
             PaintEnvelope(g, box, camera, width, height, doc, font, color);
         var layouts = BuildAnnotationLayouts(width, height, g.PixelsPerDip);
@@ -639,7 +803,7 @@ internal sealed class ThreeDViewport : Control
                 (bbox.Min.Z + bbox.Max.Z) / 2);
             if (Project(boxCenter, out var projected)) refCenter = projected;
         }
-        var font = ChromeStyle.Ui(12f, true);
+        var font = ChromeStyle.Ui(14f);
         SizeF SizeOf(string text)
         {
             var ft = WpfText.Make(text, font, Color.Black, pixelsPerDip, false, false, 0);
@@ -1199,7 +1363,7 @@ internal sealed class ThreeDViewport : Control
         var col = new List<byte>();
         void Add(SelItem? it, double[] c)
         {
-            if (it?.Kind != SelKinds.Vertex) return;
+            if (it == null || (it.Kind != SelKinds.Vertex && it.Kind != SelKinds.SectionVertex)) return;
             pos.Add((float)it.P.X); pos.Add((float)it.P.Y); pos.Add((float)it.P.Z);
             col.Add((byte)Math.Round(c[0] * 255)); col.Add((byte)Math.Round(c[1] * 255)); col.Add((byte)Math.Round(c[2] * 255)); col.Add(255);
         }
@@ -1495,14 +1659,15 @@ internal sealed class ThreeDViewport : Control
         f ??= FilterOf?.Invoke() ?? AllPick;
         var want = new PickWant(f.Face, f.Edge, f.Vertex);
         var hit = want.Face || want.Edge || want.Vertex ? renderer.Pick(x, y, want) : null;
-        var item = ItemFromHit(x, y, f, hit);
-        LastPoint = hit?.Point;
+        var item = ItemFromHit(x, y, f, hit, out var point);
+        LastPoint = point ?? hit?.Point;
         return item;
     }
 
-    /// <summary>Combines a renderer pick with tests for planes and the origin.</summary>
-    private SelItem? ItemFromHit(double x, double y, PickFilter f, PickHit? hit)
+    /// <summary>Combines a renderer pick with tests for planes, the origin and section geometry.</summary>
+    private SelItem? ItemFromHit(double x, double y, PickFilter f, PickHit? hit, out Vec3? point)
     {
+        point = null;
         var cam = renderer.Camera;
         var ray = cam.Ray(x, y);
         // A face that may not be picked still hides the planes behind it.
@@ -1540,6 +1705,15 @@ internal sealed class ThreeDViewport : Control
             }
             if (best != null) return best;
         }
+        if (renderer.Section != null && (f.Face || f.Edge || f.Vertex))
+        {
+            var sectionItem = PickSection(x, y, f, ray, out var sectionPoint);
+            if (sectionItem != null)
+            {
+                point = sectionPoint;
+                return sectionItem;
+            }
+        }
         if (hit == null) return null;
         if (hit.Kind == "face") return SelItem.Face(hit.Index, hit.Index >= 0 && hit.Index < session.Faces.Count ? session.Faces[hit.Index].Name : "");
         if (hit.Kind == "edge") return SelItem.Edge(hit.Index, hit.Index >= 0 && hit.Index < session.Edges.Count ? session.Edges[hit.Index].Name : "");
@@ -1548,6 +1722,139 @@ internal sealed class ThreeDViewport : Control
             var v = session.Mesh?.Vertices;
             if (v == null || hit.Index < 0 || hit.Index * 3 + 2 >= v.Length) return null;
             return SelItem.Vertex(new Vec3(v[hit.Index * 3], v[hit.Index * 3 + 1], v[hit.Index * 3 + 2]));
+        }
+        return null;
+    }
+
+    private const double SectionVertexPickPx = 8;
+    private const double SectionEdgePickPx = 6;
+
+    private bool SectionPointVisible(Vec3 world)
+    {
+        var cam = renderer.Camera;
+        var (px, py, _) = cam.Project(world);
+        return double.IsFinite(px) && double.IsFinite(py) && px >= 0 && py >= 0 && px <= cam.Width && py <= cam.Height;
+    }
+
+    private bool SectionFacingCamera(SectionModel model)
+    {
+        var cam = renderer.Camera;
+        // The cut face is only drawn on the side of the plane the clip removes.
+        if (cam.Ortho) return Vec.Dot(model.Normal, cam.Back) > 1e-9;
+        return Vec.Dot(model.Normal, cam.Eye) - model.Offset > 0;
+    }
+
+    private static double DistToSegment2D(double x, double y, double ax, double ay, double bx, double by, out double t)
+    {
+        var dx = bx - ax;
+        var dy = by - ay;
+        var len2 = dx * dx + dy * dy;
+        if (len2 <= 1e-12)
+        {
+            t = 0;
+            return Math.Sqrt((x - ax) * (x - ax) + (y - ay) * (y - ay));
+        }
+        t = Math.Clamp(((x - ax) * dx + (y - ay) * dy) / len2, 0, 1);
+        var qx = ax + dx * t;
+        var qy = ay + dy * t;
+        return Math.Sqrt((x - qx) * (x - qx) + (y - qy) * (y - qy));
+    }
+
+    /// <summary>Picks the section plane's faces, edges and corner vertices under the cursor.</summary>
+    private SelItem? PickSection(double x, double y, PickFilter f, (Vec3 O, Vec3 D) ray, out Vec3? point)
+    {
+        point = null;
+        if (renderer.Section is not { } sp) return null;
+        var model = session.SectionFor(sp);
+        if (model == null || !model.HasGeometry) return null;
+        var facing = SectionFacingCamera(model);
+        if (!facing) return null;
+        var token = session.SectionToken(model);
+        var cam = renderer.Camera;
+        var vp = cam.ViewProj();
+        var allowFace = (f.Face || f.PlanarOnly) && !f.RadiusOnly;
+
+        if (f.Vertex)
+        {
+            var candidates = new List<(double Dist, SectionVertexInfo Vertex)>();
+            foreach (var v in model.Vertices)
+            {
+                var (px, py, _) = cam.Project(v.P, vp);
+                if (!double.IsFinite(px) || !double.IsFinite(py)) continue;
+                var d = Math.Sqrt((px - x) * (px - x) + (py - y) * (py - y));
+                if (d > SectionVertexPickPx) continue;
+                if (Vec.Dot(Vec.Sub(v.P, ray.O), ray.D) <= 0) continue;
+                candidates.Add((d, v));
+            }
+            candidates.Sort((a, b) => a.Dist.CompareTo(b.Dist));
+            foreach (var c in candidates)
+            {
+                if (!SectionPointVisible(c.Vertex.P)) continue;
+                point = c.Vertex.P;
+                return SelItem.SectionVertex(c.Vertex.Index, c.Vertex.Name, token, c.Vertex.P);
+            }
+        }
+
+        if (f.Edge)
+        {
+            var candidates = new List<(double Dist, int Index, Vec3 World)>();
+            foreach (var e in model.Edges)
+            {
+                if (f.RadiusOnly)
+                {
+                    if (e.Radius is not double er || er == 0) continue;
+                }
+                else if (f.LinearOnly && e.Dir == null) continue;
+                double bestDist = double.MaxValue;
+                var bestWorld = default(Vec3);
+                void Check(Vec3 a, Vec3 b)
+                {
+                    var (ax, ay, _) = cam.Project(a, vp);
+                    var (bx, by, _) = cam.Project(b, vp);
+                    if (!double.IsFinite(ax) || !double.IsFinite(ay) || !double.IsFinite(bx) || !double.IsFinite(by)) return;
+                    var d = DistToSegment2D(x, y, ax, ay, bx, by, out var t);
+                    if (d > SectionEdgePickPx || d >= bestDist) return;
+                    var w = Vec.Lerp(a, b, t);
+                    if (Vec.Dot(Vec.Sub(w, ray.O), ray.D) <= 0) return;
+                    bestDist = d;
+                    bestWorld = w;
+                }
+                foreach (var poly in e.Polylines)
+                {
+                    for (var i = 0; i + 1 < poly.Length; i++) Check(poly[i], poly[i + 1]);
+                    if (e.Closed && e.Polylines.Count == 1 && poly.Length > 2) Check(poly[^1], poly[0]);
+                }
+                if (bestDist <= SectionEdgePickPx) candidates.Add((bestDist, e.Index, bestWorld));
+            }
+            candidates.Sort((a, b) => a.Dist.CompareTo(b.Dist));
+            var maxProbes = Math.Min(candidates.Count, 16);
+            for (var i = 0; i < maxProbes; i++)
+            {
+                var c = candidates[i];
+                if (!SectionPointVisible(c.World)) continue;
+                var e = model.Edges[c.Index];
+                point = c.World;
+                return SelItem.SectionEdge(e.Index, e.Name, token, c.World);
+            }
+        }
+
+        if (allowFace)
+        {
+            var denom = Vec.Dot(model.Normal, ray.D);
+            if (Math.Abs(denom) > 1e-9)
+            {
+                var t = (model.Offset - Vec.Dot(model.Normal, ray.O)) / denom;
+                if (t > 0)
+                {
+                    var w = Vec.Add(ray.O, Vec.Scale(ray.D, t));
+                    var face = model.FaceAt(w);
+                    if (face != null)
+                    {
+                        point = w;
+                        return SelItem.SectionFace(face.Index, face.Name, token, w);
+                    }
+                }
+            }
         }
         return null;
     }

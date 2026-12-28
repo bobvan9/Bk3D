@@ -13,6 +13,9 @@ public static class SelKinds
     public const string Vertex = "vertex";
     public const string Plane = "plane";
     public const string Origin = "origin";
+    public const string SectionFace = "sectionFace";
+    public const string SectionEdge = "sectionEdge";
+    public const string SectionVertex = "sectionVertex";
 }
 
 public sealed class SelItem
@@ -23,18 +26,30 @@ public sealed class SelItem
     public Vec3 P { get; set; }
     /// <summary>Plane items: base plane or planar face reference.</summary>
     public PlaneRef? Ref { get; set; }
+    /// <summary>Section items: the build and cutting plane they were picked on.</summary>
+    public string SectionKey { get; set; } = "";
 
     public static SelItem Face(int index, string name) => new() { Kind = SelKinds.Face, Index = index, Name = name };
     public static SelItem Edge(int index, string name) => new() { Kind = SelKinds.Edge, Index = index, Name = name };
     public static SelItem Vertex(Vec3 p) => new() { Kind = SelKinds.Vertex, P = p };
     public static SelItem Plane(PlaneRef planeRef) => new() { Kind = SelKinds.Plane, Ref = planeRef };
     public static SelItem Origin() => new() { Kind = SelKinds.Origin };
+    public static SelItem SectionFace(int index, string name, string sectionKey, Vec3 p) =>
+        new() { Kind = SelKinds.SectionFace, Index = index, Name = name, SectionKey = sectionKey, P = p };
+    public static SelItem SectionEdge(int index, string name, string sectionKey, Vec3 p) =>
+        new() { Kind = SelKinds.SectionEdge, Index = index, Name = name, SectionKey = sectionKey, P = p };
+    public static SelItem SectionVertex(int index, string name, string sectionKey, Vec3 p) =>
+        new() { Kind = SelKinds.SectionVertex, Index = index, Name = name, SectionKey = sectionKey, P = p };
 
-    public SelItem WithIndex(int index) => new() { Kind = Kind, Index = index, Name = Name };
+    public static bool IsSectionKind(string? kind) =>
+        kind is SelKinds.SectionFace or SelKinds.SectionEdge or SelKinds.SectionVertex;
+
+    public SelItem WithIndex(int index) => new() { Kind = Kind, Index = index, Name = Name, P = P, Ref = Ref, SectionKey = SectionKey };
 
     public static bool SameItem(SelItem a, SelItem b)
     {
         if (a.Kind != b.Kind) return false;
+        if (IsSectionKind(a.Kind)) return a.SectionKey == b.SectionKey && a.Index == b.Index;
         switch (a.Kind)
         {
             case SelKinds.Face:
@@ -77,6 +92,7 @@ public sealed class SelItem
     /// </summary>
     public static SelItem? RemapItem(SelItem it, List<FaceInfo> faces, List<EdgeInfo> edges, float[]? vertices = null)
     {
+        if (IsSectionKind(it.Kind)) return it;
         if (it.Kind == SelKinds.Vertex)
         {
             // Every vertex of the solid ends an edge; one that moved or went is no longer there to select.
@@ -174,6 +190,15 @@ public sealed class Selection
     }
 
     public List<SelItem> OfKind(string kind) => Items.Where(x => x.Kind == kind).ToList();
+
+    public bool RemoveWhere(Func<SelItem, bool> match)
+    {
+        var n = Items.Count;
+        Items = Items.Where(x => !match(x)).ToList();
+        if (Items.Count == n) return false;
+        Emit();
+        return true;
+    }
 
     /// <summary>After a rebuild: re-map faces/edges by name, dropping items (and vertices) that vanished.</summary>
     public void Revalidate(List<FaceInfo> faces, List<EdgeInfo> edges, float[]? vertices = null)

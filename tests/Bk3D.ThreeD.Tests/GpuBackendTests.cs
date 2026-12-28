@@ -717,6 +717,91 @@ public class GpuBackendTests
         Assert.True(depth.bad == 0, $"{depth.bad} interior depth values differ, worst {depth.worst:E2}");
     }
 
+    /// <summary>The exact cap triangles are a drop-in for the parity count over the mesh: same cut
+    /// face, same pixels, same depth. The parity count scanned every triangle on every frame, which
+    /// is what made a sectioned frame two orders of magnitude slower.</summary>
+    [Fact]
+    public void TheExactCapMatchesTheParityCapOnTheCpu()
+    {
+        var sec = new SectionPlane(new Vec3(1, 0, 0), 0);
+        Renderer Mk()
+        {
+            var r = NewRenderer(BackendMode.Cpu, ViewNames.Isometric, false, 6, CubeWithEdges(), 6);
+            r.Section = sec;
+            return r;
+        }
+        var parity = Mk();
+        var a = Frame(parity);
+        var exact = Mk();
+        exact.SectionCap = GpuShadingTests.CubeCapX0();
+        var b = Frame(exact);
+
+        var capParity = 0; var capExact = 0; var capBoth = 0; var bad = 0;
+        for (var y = 2; y < Size - 2; y++)
+            for (var x = 2; x < Size - 2; x++)
+            {
+                var i = y * Size + x;
+                var c1 = IsCap(a[i]); var c2 = IsCap(b[i]);
+                if (c1) capParity++;
+                if (c2) capExact++;
+                if (c1 && c2) capBoth++;
+                if (Step(a[i], b[i]) > 16) bad++;
+            }
+        Assert.True(capParity > 4000, $"the parity cap only filled {capParity} pixels");
+        Assert.True(capExact > 4000, $"the exact cap only filled {capExact} pixels");
+        Assert.True(capBoth * 50 >= Math.Max(capParity, capExact) * 49,
+            $"the caps are {capParity} and {capExact} pixels, only {capBoth} shared");
+        Assert.True(bad <= 70, $"{bad} pixels differ by more than 16 steps");
+    }
+
+    /// <summary>With the exact cap on the GPU, a sectioned frame takes the same composited path as
+    /// an uncut one: the cap pass writes colour and depth before the edge overlay, so no read-back
+    /// or software parity pass is needed.</summary>
+    [Theory]
+    [InlineData("warp", 1)]
+    [InlineData("hardware", 1)]
+    [InlineData("warp", 2)]
+    [InlineData("hardware", 2)]
+    public void AnExactSectionCapCompositesOnTheGpu(string tier, int ss)
+    {
+        var sec = new SectionPlane(new Vec3(1, 0, 0), 0);
+        Renderer Mk(BackendMode mode)
+        {
+            var r = NewRenderer(mode, ViewNames.Isometric, false, 6, CubeWithEdges(), 6, tier: Tier(tier));
+            r.SuperSample = ss;
+            r.Section = sec;
+            r.SectionCap = GpuShadingTests.CubeCapX0();
+            return r;
+        }
+        var cpu = Mk(BackendMode.Cpu);
+        var gpu = Mk(BackendMode.Gpu);
+        var a = Frame(cpu);
+        var b = Frame(gpu);
+        Assert.Equal("gpu", gpu.ActiveBackend);
+        Assert.True(gpu.CapOnGpu, "the exact cap stayed on the rasteriser");
+        Assert.True(gpu.GpuComposited, "the sectioned frame came back through the rasteriser");
+
+        var capCpu = 0; var capGpu = 0; var capBoth = 0; var over16 = 0;
+        for (var y = 2; y < Size - 2; y++)
+            for (var x = 2; x < Size - 2; x++)
+            {
+                var i = y * Size + x;
+                var c1 = IsCap(a[i]); var c2 = IsCap(b[i]);
+                if (c1) capCpu++;
+                if (c2) capGpu++;
+                if (c1 && c2) capBoth++;
+                if (Step(a[i], b[i]) > 16) over16++;
+            }
+        Assert.True(capCpu > 4000, $"the software cap only filled {capCpu} pixels");
+        Assert.True(capGpu > 4000, $"the GPU cap only filled {capGpu} pixels");
+        Assert.True(capBoth * 50 >= Math.Max(capCpu, capGpu) * 49,
+            $"the cut faces are {capCpu} and {capGpu} pixels, only {capBoth} shared");
+        Assert.True(over16 <= 70, $"{over16} pixels differ by more than 16 steps");
+        Assert.True(b.SequenceEqual(Frame(gpu)), "a repeated exact-cap frame is not stable");
+        gpu.Dispose();
+        cpu.Dispose();
+    }
+
     /// <summary>Channel step distance, i.e. the largest of the three byte differences.</summary>
     private static int Ch(uint p, int shift) => (int)((p >> shift) & 255);
 

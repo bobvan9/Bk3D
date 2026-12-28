@@ -670,6 +670,46 @@ public class RendererTests
     }
 
     [Fact]
+    public void ParallelBandsMatchSequentialPixelsWithExactSectionCap()
+    {
+        if (!Renderer.ParallelDefault) return;
+        var r = new Renderer(TestTheme());
+        r.Camera.SetState(new CameraState(Vec3.Zero, 10, Camera.Views[ViewNames.Isometric], true));
+        r.Resize(520, 300, 1);
+        r.SetModel(GpuBackendTests.CubeWithEdges(), 6, 12);
+        r.Section = new SectionPlane(new Vec3(1, 0, 0), 0);
+        r.SectionCap = GpuShadingTests.CubeCapX0();
+        void CheckParity()
+        {
+            r.AllowParallel = false;
+            r.Draw();
+            var seq = r.Pixels.ToArray();
+            r.AllowParallel = true;
+            r.Draw();
+            var par = r.Pixels.ToArray();
+            Assert.Equal(seq.Length, par.Length);
+            for (var i = 0; i < seq.Length; i++)
+                if (seq[i] != par[i])
+                    Assert.Fail($"style={r.DisplayStyle}: pixel {i} differs {seq[i]:X8} vs {par[i]:X8}");
+        }
+        var styles = new[] { DisplayStyles.ShadedEdges, DisplayStyles.Shaded, DisplayStyles.HiddenRemoved, DisplayStyles.HiddenVisible, DisplayStyles.Wireframe };
+        foreach (var style in styles)
+        {
+            r.DisplayStyle = style;
+            CheckParity();
+        }
+        r.DisplayStyle = DisplayStyles.Shaded;
+        r.Section = null;
+        r.AllowParallel = false;
+        r.Draw();
+        var plain = r.Pixels.ToArray();
+        r.Section = new SectionPlane(new Vec3(1, 0, 0), 0);
+        r.Draw();
+        Assert.True(r.Pixels.ToArray().Where((p, i) => p != plain[i]).Count() > 100,
+            "the exact cap did not change the parallel frame");
+    }
+
+    [Fact]
     public void ParallelBandsMatchSequentialPixels()
     {
         if (!Renderer.ParallelDefault) return;

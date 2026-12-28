@@ -117,6 +117,22 @@ public sealed partial class Renderer
     public string DisplayStyle { get; set; } = DisplayStyles.ShadedEdges;
     public double[]? ModelColor;
     public SectionPlane? Section;
+    /// <summary>
+    /// World-space triangles of the active section's cut face, 9 floats per triangle. Supplied by the
+    /// host from its exact section geometry; when null or short the renderer falls back to the parity
+    /// count over the mesh, which is the only option for mesh-only bodies and previews.
+    /// </summary>
+    private float[]? _sectionCap;
+
+    public float[]? SectionCap
+    {
+        get { lock (_gate) return _sectionCap; }
+        set
+        {
+            lock (_gate) _sectionCap = value is { Length: >= 9 } ? value : null;
+        }
+    }
+
     public bool ShowEdges = true;
     public RenderTheme Theme { get; set; }
     public bool PreviewCut;
@@ -641,11 +657,13 @@ public sealed partial class Renderer
                         DrawGhostFaces(body, vp, view, clip, modelCol, clearFrom, clearLen);
                     DisablePolyOffset();
                 }
-                // Line styles fill the cut face like the faces, in the background colour. The parity
-                // count is over the mesh rather than the frame, so it applies whatever drew the faces;
-                // on a GPU frame the overlay it would have been drawn under is already in the buffer,
-                // kept there by its own depth bias.
-                if (clip != null) DrawCap(t, body, showBody ? "model" : "preview", vp, clip, flat ? bg : capCol);
+                // Line styles fill the cut face like the faces, in the background colour. The exact
+                // triangles the host supplies draw like any surface; the parity count over the mesh
+                // remains the fallback when there are none (mesh-only bodies, previews, direct API
+                // frames). When the GPU already drew the exact cap into its target, neither pass
+                // should run again.
+                if (clip != null && !(_facesOnGpu && _capOnGpu))
+                    DrawCap(t, body, showBody ? "model" : "preview", vp, clip, flat ? bg : capCol);
             }
             else if (style == DisplayStyles.Wireframe && showBody && FaceStateAny())
             {
@@ -922,6 +940,11 @@ public sealed partial class Renderer
 
     private void DrawCap(Target t, MeshData m, string box, Mat4 vp, double[] clip, double[] color)
     {
+        if (ReferenceEquals(m, _modelMesh) && _sectionCap is { Length: >= 9 } cap)
+        {
+            DrawCapTriangles(t, cap, vp, color);
+            return;
+        }
         var bounds = BoundsOf(new[] { box });
         if (bounds == null) return;
         // Parity of the remaining surfaces behind each pixel's point on the plane: odd inside.
@@ -952,6 +975,23 @@ public sealed partial class Renderer
         RasterTri(t, corners[1], corners[3], corners[2], Frag);
         DisablePolyOffset();
         _stencilTest = false;
+    }
+
+    private void DrawCapTriangles(Target t, float[] triangles, Mat4 vp, double[] color)
+    {
+        bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front) =>
+            StorePixel(t, x, y, color[0], color[1], color[2], 1.0);
+        var n = triangles.Length - triangles.Length % 9;
+        EnablePolyOffset(FacePolyOffset);
+        for (var i = 0; i < n; i += 9)
+        {
+            var c0 = Mul(vp, triangles[i], triangles[i + 1], triangles[i + 2]);
+            var c1 = Mul(vp, triangles[i + 3], triangles[i + 4], triangles[i + 5]);
+            var c2 = Mul(vp, triangles[i + 6], triangles[i + 7], triangles[i + 8]);
+            if (BandMissTri(c0, c1, c2)) continue;
+            RasterTri(t, c0, c1, c2, Frag);
+        }
+        DisablePolyOffset();
     }
 
     private void ParityPass(Target t, MeshData m, Mat4 vp, double[] clip)

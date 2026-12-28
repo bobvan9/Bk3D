@@ -795,6 +795,7 @@ internal sealed partial class ThreeDWorkspace : Control
         win.RebuildText = ms + " ms";
         win.RebuildLast = win.RebuildText;
         win.RebuildTitle = Loc.F("Rebuild took {0} ms ({0} ms including transfer)", ms);
+        PruneSectionSelection();
         _viewport.SyncModel();
         win.Panel?.OnBuild(res);
         if (win.Panel != null) _viewport.RehoverSoon();
@@ -1336,12 +1337,7 @@ internal sealed partial class ThreeDWorkspace : Control
                 items.Add(CmdItem("normalTo"));
                 items.Add(Sep());
             }
-            if (sel.Kind == SelKinds.Face)
-            {
-                items.Add(CmdItem("measure"));
-                items.Add(Sep());
-            }
-            if (sel.Kind == SelKinds.Edge)
+            if (sel.Kind == SelKinds.Face || sel.Kind == SelKinds.Edge || SelItem.IsSectionKind(sel.Kind))
             {
                 items.Add(CmdItem("measure"));
                 items.Add(Sep());

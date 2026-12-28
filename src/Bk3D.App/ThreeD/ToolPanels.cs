@@ -88,12 +88,31 @@ internal sealed class MeasurePanel : PropertyPanel
                     : Loc.T("Plane");
                 return new SelBoxItem { Item = it, Data = it, Label = label };
             }
+            case SelKinds.SectionFace:
+                return new SelBoxItem { Item = it, Data = it, Label = Loc.F("Section Face <{0}> ({1})", it.Index + 1, Loc.T("plane")) };
+            case SelKinds.SectionEdge:
+            {
+                var e = app.SectionEdgeOf(it);
+                return new SelBoxItem { Item = it, Data = it, Label = Loc.F("Section Edge <{0}> ({1})", it.Index + 1, Loc.T(e?.Type ?? "undefined")) };
+            }
+            case SelKinds.SectionVertex:
+            {
+                var u = Units.UNIT_SYSTEMS[app.Store.Doc.Units];
+                var dec = app.Store.Doc.Decimals;
+                var p = app.SectionVertexOf(it)?.P ?? it.P;
+                var label = Loc.F("Section Vertex ({0}, {1}, {2})",
+                    Units.FormatNumber(p.X / u.Scale, dec), Units.FormatNumber(p.Y / u.Scale, dec), Units.FormatNumber(p.Z / u.Scale, dec));
+                return new SelBoxItem { Item = it, Data = it, Label = label };
+            }
             default:
                 return null;
         }
     }
 
-    public override void OnBuild(BuildResult res)
+    public override void OnBuild(BuildResult res) => RemapSelection();
+    public override void OnSectionChanged() => RemapSelection();
+
+    private void RemapSelection()
     {
         if (_box == null)
         {
@@ -101,8 +120,13 @@ internal sealed class MeasurePanel : PropertyPanel
             return;
         }
         var items = _box.Items
-            .Select(b => b.Data is SelItem it ? SelItem.RemapItem(it, app.Faces, app.Edges, app.MeshOnly ? app.Mesh?.Vertices : null) : null)
-            .Select(it => it != null ? Convert(it) : null)
+            .Select(b => b.Data is SelItem it
+                ? SelItem.IsSectionKind(it.Kind)
+                    ? (app.SectionItemValid(it) ? it : null)
+                    : SelItem.RemapItem(it, app.Faces, app.Edges, app.MeshOnly ? app.Mesh?.Vertices : null)
+                : null)
+            .Where(it => it != null)
+            .Select(it => Convert(it!))
             .Where(x => x != null)
             .Select(x => x!)
             .ToList();
@@ -124,16 +148,33 @@ internal sealed class MeasurePanel : PropertyPanel
         Vec3? NormalOf(SelItem it)
         {
             if (it.Kind == SelKinds.Face) return it.Index >= 0 && it.Index < app.Faces.Count ? app.Faces[it.Index].Normal : null;
+            if (it.Kind == SelKinds.SectionFace) return app.SectionFaceOf(it)?.Normal;
             if (it.Kind == SelKinds.Plane) return app.FrameOfPlane(it.Ref)?.N;
             return null;
         }
-        Vec3? DirOf(SelItem it) => it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count ? app.Edges[it.Index].Dir : null;
+        Vec3? DirOf(SelItem it)
+        {
+            if (it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count) return app.Edges[it.Index].Dir;
+            if (it.Kind == SelKinds.SectionEdge) return app.SectionEdgeOf(it)?.Dir;
+            return null;
+        }
         foreach (var it in items)
         {
             if (it.Kind == SelKinds.Edge)
             {
                 if (it.Index < 0 || it.Index >= app.Edges.Count) continue;
                 var e = app.Edges[it.Index];
+                lines.Add(("Edge length", L(e.Length)));
+                if (e.Radius is double er && er != 0)
+                {
+                    lines.Add(("Radius", L(er)));
+                    lines.Add(("Diameter", L(er * 2)));
+                }
+                if (e.Center is Vec3 ec) lines.Add(("Center", Xyz(ec)));
+            }
+            else if (it.Kind == SelKinds.SectionEdge)
+            {
+                if (app.SectionEdgeOf(it) is not { } e) continue;
                 lines.Add(("Edge length", L(e.Length)));
                 if (e.Radius is double er && er != 0)
                 {
@@ -153,9 +194,18 @@ internal sealed class MeasurePanel : PropertyPanel
                     lines.Add(("Diameter", L(fr * 2)));
                 }
             }
+            else if (it.Kind == SelKinds.SectionFace)
+            {
+                if (app.SectionFaceOf(it) is not { } f) continue;
+                lines.Add(("Face area", A(f.Area)));
+            }
             else if (it.Kind == SelKinds.Vertex)
             {
                 lines.Add(("X, Y, Z", Xyz(it.P)));
+            }
+            else if (it.Kind == SelKinds.SectionVertex)
+            {
+                lines.Add(("X, Y, Z", Xyz(app.SectionVertexOf(it)?.P ?? it.P)));
             }
         }
         if (items.Count == 2)
@@ -179,7 +229,11 @@ internal sealed class MeasurePanel : PropertyPanel
             MeasureTarget? target(SelItem it) =>
                 it.Kind == SelKinds.Face ? MeasureTarget.Face(it.Index)
                 : it.Kind == SelKinds.Edge ? MeasureTarget.Edge(it.Index)
-                : it.Kind == SelKinds.Vertex ? MeasureTarget.Vertex(it.P) : null;
+                : it.Kind == SelKinds.Vertex ? MeasureTarget.Vertex(it.P)
+                : it.Kind == SelKinds.SectionFace ? MeasureTarget.SectionFace(it.Index)
+                : it.Kind == SelKinds.SectionEdge ? MeasureTarget.SectionEdge(it.Index)
+                : it.Kind == SelKinds.SectionVertex ? MeasureTarget.SectionVertex(it.Index, app.SectionVertexOf(it)?.P ?? it.P)
+                : null;
             var ta = target(a);
             var tb = target(b);
             if (a.Kind == SelKinds.Plane || b.Kind == SelKinds.Plane)
@@ -195,10 +249,15 @@ internal sealed class MeasurePanel : PropertyPanel
                 bool AlongNormal(Vec3? v) => Cos(v) > 1 - 1e-6;
                 var e = other.Kind == SelKinds.Edge && other.Index >= 0 && other.Index < app.Edges.Count ? app.Edges[other.Index] : null;
                 var f = other.Kind == SelKinds.Face && other.Index >= 0 && other.Index < app.Faces.Count ? app.Faces[other.Index] : null;
+                var se = other.Kind == SelKinds.SectionEdge ? app.SectionEdgeOf(other) : null;
+                var sf = other.Kind == SelKinds.SectionFace ? app.SectionFaceOf(other) : null;
                 var op = other.Kind == SelKinds.Plane ? app.FrameOfPlane(other.Ref) : null;
-                Vec3? p = other.Kind == SelKinds.Vertex ? other.P
+                Vec3? p = other.Kind == SelKinds.Vertex || other.Kind == SelKinds.SectionVertex
+                    ? (other.Kind == SelKinds.SectionVertex ? (app.SectionVertexOf(other)?.P ?? other.P) : other.P)
                     : f != null ? (AlongNormal(f.Normal) ? f.Center : null)
+                    : sf != null ? (AlongNormal(sf.Normal) ? sf.Center : null)
                     : e != null ? (((e.Dir is Vec3 ed && Cos(ed) < 1e-6) || AlongNormal(e.Axis)) ? e.Mid : (Vec3?)null)
+                    : se != null ? (((se.Dir is Vec3 sed && Cos(sed) < 1e-6) || AlongNormal(se.Axis)) ? se.Mid : (Vec3?)null)
                     : (op is Frame opf && AlongNormal(opf.N)) ? opf.O : null;
                 if (fr is Frame first && p is Vec3 pp)
                 {
@@ -558,7 +617,7 @@ internal sealed class SectionPanel : PropertyPanel
             var rf = app.SelectedPlaneRef();
             var fr = rf != null ? app.FrameOfPlane(rf) : null;
             if (fr is Frame f) _custom = new CustomPlane(f.N, Vec.Dot(f.O, f.N), Loc.T("Selected"));
-            else if (app.BBox is BBox b) _offset = (b.Min.Z + b.Max.Z) / 2;
+            else if (app.BBox is BBox b) _offset = MidOffset(b, 2);
         }
         if (_custom != null)
         {
@@ -591,11 +650,19 @@ internal sealed class SectionPanel : PropertyPanel
 
     private static double At(Vec3 v, int i) => i == 0 ? v.X : i == 1 ? v.Y : v.Z;
 
+    private static double MidOffset(BBox b, int axis)
+    {
+        var lo = At(b.Min, axis);
+        var hi = At(b.Max, axis);
+        var mid = (lo + hi) / 2;
+        return Math.Abs(mid) <= Math.Max(1e-6, (hi - lo) * 1e-6) ? 0 : mid;
+    }
+
     private void Apply()
     {
         var n = _flip ? -_normal : _normal;
         app.Renderer.Section = new SectionPlane(n, _flip ? -_offset : _offset);
-        app.Renderer.RequestRender();
+        app.SyncSectionState();
     }
 
     public override List<PmNode> Render()
@@ -631,7 +698,7 @@ internal sealed class SectionPanel : PropertyPanel
             _normal = Planes.BASE_FRAMES[bp].N;
             var b = app.BBox;
             var axis = v == "front" ? 2 : v == "top" ? 1 : 0;
-            _offset = b != null ? (At(b.Min, axis) + At(b.Max, axis)) / 2 : 0;
+            _offset = b != null ? MidOffset(b, axis) : 0;
             Apply();
             app.RefreshPanel();
         });
@@ -652,6 +719,6 @@ internal sealed class SectionPanel : PropertyPanel
     public override void Cancel()
     {
         app.Renderer.Section = _originalSection;
-        app.Renderer.RequestRender();
+        app.SyncSectionState();
     }
 }

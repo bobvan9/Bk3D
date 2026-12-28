@@ -20,6 +20,7 @@ internal sealed class UpdateDialog : ThreeDFormDialog
         _body = body;
         ThreeDTheme.SyncChoice(ThemeManager.Mode);
         BackColor = ThreeDTheme.Color("--panel");
+        Topmost = true;
     }
 
     public static UpdateDialog Available(ReleaseInfo release)

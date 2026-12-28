@@ -206,6 +206,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         var r = _viewport.Renderer;
         r.DisplayStyle = w.DisplayStyle;
         r.Section = w.Section;
+        PruneSectionSelection();
         if (w.HasCamera)
         {
             var cam = _viewport.Camera;

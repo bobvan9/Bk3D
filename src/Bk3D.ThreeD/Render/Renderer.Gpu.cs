@@ -6,15 +6,16 @@
 // software run) stays on the rasteriser. Both backends agree per pixel (GpuShadingTests), so the
 // choice only affects speed.
 //
-// What the GPU takes over is the model's face batches and the edge overlay that sits on them,
-// section plane included: the faces discard in front of it and the overlay carries its own cut
-// outline. What stays on the CPU rasteriser is everything else, depth-testing against the depth this
-// pass reads back: the cut face, which is a parity count over the mesh rather than a shading pass,
-// the line and point batches, the tool solids, the translucent preview, the pick pass. That is why
-// the eligible set is narrow: the line styles fill the body flat instead of shading it, and a
-// feature preview needs the model drawn as tint only, neither of which these passes implement yet.
-// The remaining passes then run on one thread, since the band pool would be rasterising faces the
-// frame already has.
+// What the GPU takes over is the model's face batches, the edge overlay that sits on them and,
+// when the host supplies them, the exact section cut-face triangles: the faces discard in front of
+// the plane, the cap pass fills and depth-tests the exact cut face, and the overlay carries its own
+// cut outline. What stays on the CPU rasteriser is everything else, depth-testing against the depth
+// this pass reads back: the line and point batches, the tool solids, the translucent preview, the
+// pick pass. Mesh-only bodies and previews without exact cap triangles fall back to the parity count
+// over the mesh, which is why the host hands them over whenever it has section geometry. The line
+// styles still fill the body flat instead of shading it, and a feature preview needs the model drawn
+// as tint only, neither of which these passes implement yet. The remaining passes then run on one
+// thread, since the band pool would be rasterising faces the frame already has.
 
 using System.Numerics;
 using Bk3D.Core;
@@ -59,18 +60,23 @@ public sealed partial class Renderer
     /// makes the rasteriser's own overlay block skip.</summary>
     internal bool EdgesOnGpu => _edgesOnGpu;
 
+    /// <summary>Whether the exact section cap of the last frame was drawn by the GPU pass.</summary>
+    internal bool CapOnGpu => _capOnGpu;
+
     /// <summary>Set by the tests, which need a deterministic rasteriser rather than the fastest one.</summary>
     internal GpuTier? GpuTierOverride;
 
     private GpuDevice? _gpu;
     private GpuMeshPass? _gpuPass;
     private GpuEdgePass? _gpuEdges;
+    private GpuCapPass? _gpuCap;
     private GpuGradientPass? _gpuGradient;
     private GpuFace[] _gpuFaces = Array.Empty<GpuFace>();
     private Vector4[] _edgeCols = Array.Empty<Vector4>();
     private float[] _edgePulls = Array.Empty<float>();
     private bool _facesOnGpu;
     private bool _edgesOnGpu;
+    private bool _capOnGpu;
     private volatile bool _gpuUnavailable;
     private int _gpuThread = -1;
     private bool _gpuAttempted;
@@ -87,6 +93,7 @@ public sealed partial class Renderer
     {
         _facesOnGpu = false;
         _edgesOnGpu = false;
+        _capOnGpu = false;
         if (!WantsGpu()) return false;
         var mesh = _modelMesh!;
         if (!EnsureGpu()) return false;
@@ -106,6 +113,11 @@ public sealed partial class Renderer
             _gpu.Clear(Srgb.Encode(bg[0]) / 255.0, Srgb.Encode(bg[1]) / 255.0, Srgb.Encode(bg[2]) / 255.0);
         }
         _gpuPass!.Render(_gpu, mesh, BuildGpuFaces(mesh), GpuFrame.From(_cam, clip), FaceCount(mesh));
+        if (Section != null && _sectionCap is { Length: >= 9 } cap)
+        {
+            _gpuCap!.Render(_gpu, cap, GpuCapConst.From(_cam, Theme.Cap));
+            _capOnGpu = true;
+        }
         if (GpuEdgeOverlay(mesh, clip)) _edgesOnGpu = true;
         _facesOnGpu = true;
         return true;
@@ -255,7 +267,7 @@ public sealed partial class Renderer
 
     private bool EnsureGpu()
     {
-        if (_gpu is not null) return _gpuPass is not null && _gpuEdges is not null && _gpuGradient is not null;
+        if (_gpu is not null) return _gpuPass is not null && _gpuEdges is not null && _gpuCap is not null && _gpuGradient is not null;
         _gpuAttempted = true;
         try
         {
@@ -271,6 +283,7 @@ public sealed partial class Renderer
             _gpu = gpu;
             _gpuPass = new GpuMeshPass(gpu);
             _gpuEdges = new GpuEdgePass(gpu);
+            _gpuCap = new GpuCapPass(gpu);
             _gpuGradient = new GpuGradientPass(gpu);
             return true;
         }
@@ -338,12 +351,17 @@ public sealed partial class Renderer
         ReleaseGpuResolve();
         _gpuPass?.Dispose();
         _gpuEdges?.Dispose();
+        _gpuCap?.Dispose();
         _gpuGradient?.Dispose();
         _gpu?.Dispose();
         _gpuPass = null;
         _gpuEdges = null;
+        _gpuCap = null;
         _gpuGradient = null;
         _gpu = null;
+        _facesOnGpu = false;
+        _edgesOnGpu = false;
+        _capOnGpu = false;
         _edgeCols = Array.Empty<Vector4>();
         _edgePulls = Array.Empty<float>();
     }

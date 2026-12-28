@@ -5,6 +5,7 @@ using Bk3D.ThreeD;
 using Bk3D.ThreeD.App;
 using Bk3D.ThreeD.Kernel;
 using Bk3D.ThreeD.Model;
+using Bk3D.ThreeD.Render;
 using Sh = OCC.Core.TopoDS.TopoDS_Shape;
 
 namespace Bk3D.App.ThreeD;
@@ -37,6 +38,9 @@ internal sealed class ThreeDSession
     private readonly ModelBuilder evaluation = new();
     private readonly Dictionary<string, FeatureStatus> statuses = new();
     private readonly Dictionary<string, Sh> preparedImports = new();
+    private SectionModel? sectionModel;
+    private string sectionKey = "";
+    private int sectionBuild = -1;
 
     public DocStore Store { get; } = new();
     public Selection Selection { get; } = new();
@@ -101,6 +105,7 @@ internal sealed class ThreeDSession
         PmiFeatureId = null;
         Component = null;
         preparedImports.Clear();
+        InvalidateSection();
         builder.Reset();
         evaluation.Reset();
         Store.Load(doc);
@@ -127,6 +132,7 @@ internal sealed class ThreeDSession
         preparedImports.Clear();
         Built = null;
         BuildVersion++;
+        InvalidateSection();
         builder.Reset();
         evaluation.Reset();
         Store.Release();
@@ -237,6 +243,7 @@ internal sealed class ThreeDSession
         MeshOnly = res.MeshOnly;
         BuildMs = res.Ms;
         evaluation.AdoptState(builder.Current);
+        InvalidateSection();
         Selection.Revalidate(Faces, Edges, MeshOnly ? Mesh?.Vertices : null);
         preparedImports.Clear();
         Built?.Invoke();
@@ -244,7 +251,48 @@ internal sealed class ThreeDSession
 
     public MassProperties? MassProperties() => evaluation.MassProperties();
 
-    public MeasureResult Measure(MeasureTarget a, MeasureTarget b) => evaluation.Measure(a, b);
+    /// <summary>Section geometry for the given cutting plane, cached per build and plane.</summary>
+    public SectionModel? SectionFor(SectionPlane? plane)
+    {
+        if (plane is null) return null;
+        var key = SectionModel.KeyOf(plane);
+        if (key.Length == 0) return null;
+        if (sectionModel != null && sectionBuild == BuildVersion && sectionKey == key) return sectionModel;
+        var model = SectionModel.Build(evaluation.Current.Body, plane);
+        sectionModel = model;
+        sectionKey = key;
+        sectionBuild = BuildVersion;
+        return model;
+    }
+
+    public void InvalidateSection()
+    {
+        sectionModel = null;
+        sectionKey = "";
+        sectionBuild = -1;
+    }
+
+    /// <summary>Identity of a section model in this session: its plane and the build it came from.</summary>
+    public string SectionToken(SectionModel? model) => model is null ? "" : model.Key + "#" + BuildVersion;
+
+    public string SectionTokenNow(SectionPlane? plane)
+    {
+        var key = SectionModel.KeyOf(plane);
+        return key.Length == 0 ? "" : key + "#" + BuildVersion;
+    }
+
+    public MeasureResult Measure(MeasureTarget a, MeasureTarget b)
+    {
+        if (MeasureTarget.IsSectionKind(a.Kind) || MeasureTarget.IsSectionKind(b.Kind))
+        {
+            var section = sectionModel ?? throw new FeatureError("There is no active section to measure");
+            return evaluation.MeasureSection(section, a, b);
+        }
+        return evaluation.Measure(a, b);
+    }
+
+    public MeasureResult MeasureSection(SectionModel section, MeasureTarget a, MeasureTarget b) =>
+        evaluation.MeasureSection(section, a, b);
 
     public byte[] ExportStep(string? name = null) => evaluation.ExportStep(name);
 

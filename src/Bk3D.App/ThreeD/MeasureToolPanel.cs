@@ -207,22 +207,47 @@ internal sealed class MeasureToolPanel : PropertyPanel
                     Units.FormatNumber(p.X / u.Scale, dec), Units.FormatNumber(p.Y / u.Scale, dec), Units.FormatNumber(p.Z / u.Scale, dec));
                 return new SelBoxItem { Item = it, Data = it, Label = label };
             }
+            case SelKinds.SectionFace:
+                return new SelBoxItem { Item = it, Data = it, Label = Loc.F("Section Face <{0}> ({1})", it.Index + 1, Loc.T("plane")) };
+            case SelKinds.SectionEdge:
+            {
+                var e = app.SectionEdgeOf(it);
+                return new SelBoxItem { Item = it, Data = it, Label = Loc.F("Section Edge <{0}> ({1})", it.Index + 1, Loc.T(e?.Type ?? "undefined")) };
+            }
+            case SelKinds.SectionVertex:
+            {
+                var u = Units.UNIT_SYSTEMS[app.Store.Doc.Units];
+                var dec = app.Store.Doc.Decimals;
+                var p = app.SectionVertexOf(it)?.P ?? it.P;
+                var label = Loc.F("Section Vertex ({0}, {1}, {2})",
+                    Units.FormatNumber(p.X / u.Scale, dec), Units.FormatNumber(p.Y / u.Scale, dec), Units.FormatNumber(p.Z / u.Scale, dec));
+                return new SelBoxItem { Item = it, Data = it, Label = label };
+            }
             default:
                 return null;
         }
     }
 
-    private Vec3? NormalOf(SelItem it) =>
-        it.Kind == SelKinds.Face && it.Index >= 0 && it.Index < app.Faces.Count ? app.Faces[it.Index].Normal : null;
+    private Vec3? NormalOf(SelItem it)
+    {
+        if (it.Kind == SelKinds.Face && it.Index >= 0 && it.Index < app.Faces.Count) return app.Faces[it.Index].Normal;
+        if (it.Kind == SelKinds.SectionFace) return app.SectionFaceOf(it)?.Normal;
+        return null;
+    }
 
-    private Vec3? DirOf(SelItem it) =>
-        it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count ? app.Edges[it.Index].Dir : null;
+    private Vec3? DirOf(SelItem it)
+    {
+        if (it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count) return app.Edges[it.Index].Dir;
+        if (it.Kind == SelKinds.SectionEdge) return app.SectionEdgeOf(it)?.Dir;
+        return null;
+    }
 
     private double? RadiusOf(SelItem it)
     {
         double? r = null;
         if (it.Kind == SelKinds.Face && it.Index >= 0 && it.Index < app.Faces.Count) r = app.Faces[it.Index].Radius;
         else if (it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count) r = app.Edges[it.Index].Radius;
+        else if (it.Kind == SelKinds.SectionEdge) r = app.SectionEdgeOf(it)?.Radius;
         return r is double v && v != 0 ? v : null;
     }
 
@@ -230,9 +255,24 @@ internal sealed class MeasureToolPanel : PropertyPanel
     {
         if (it.Kind == SelKinds.Vertex)
             return tool is MeasureTool.PointToPoint or MeasureTool.PointToLine or MeasureTool.PointToFace;
+        if (it.Kind == SelKinds.SectionVertex)
+            return tool is MeasureTool.PointToPoint or MeasureTool.PointToLine or MeasureTool.PointToFace
+                && app.SectionVertexOf(it) != null;
         if (it.Kind == SelKinds.Edge)
         {
             if (it.Index < 0 || it.Index >= app.Edges.Count) return false;
+            return tool switch
+            {
+                MeasureTool.PointToLine or MeasureTool.LineToLine => true,
+                MeasureTool.LineToFace => DirOf(it) != null,
+                MeasureTool.Radius or MeasureTool.Diameter => RadiusOf(it) != null,
+                MeasureTool.Angle => DirOf(it) != null,
+                _ => false,
+            };
+        }
+        if (it.Kind == SelKinds.SectionEdge)
+        {
+            if (app.SectionEdgeOf(it) == null) return false;
             return tool switch
             {
                 MeasureTool.PointToLine or MeasureTool.LineToLine => true,
@@ -249,6 +289,16 @@ internal sealed class MeasureToolPanel : PropertyPanel
             {
                 MeasureTool.PointToFace or MeasureTool.LineToFace or MeasureTool.FaceToFace => NormalOf(it) != null,
                 MeasureTool.Radius or MeasureTool.Diameter => RadiusOf(it) != null,
+                MeasureTool.Angle => NormalOf(it) != null,
+                _ => false,
+            };
+        }
+        if (it.Kind == SelKinds.SectionFace)
+        {
+            if (app.SectionFaceOf(it) == null) return false;
+            return tool switch
+            {
+                MeasureTool.PointToFace or MeasureTool.LineToFace or MeasureTool.FaceToFace => NormalOf(it) != null,
                 MeasureTool.Angle => NormalOf(it) != null,
                 _ => false,
             };
@@ -298,7 +348,10 @@ internal sealed class MeasureToolPanel : PropertyPanel
         return true;
     }
 
-    public override void OnBuild(BuildResult res)
+    public override void OnBuild(BuildResult res) => RemapSelection();
+    public override void OnSectionChanged() => RemapSelection();
+
+    private void RemapSelection()
     {
         if (_box == null)
         {
@@ -306,7 +359,11 @@ internal sealed class MeasureToolPanel : PropertyPanel
             return;
         }
         var remapped = _box.Items
-            .Select(b => b.Data is SelItem it ? SelItem.RemapItem(it, app.Faces, app.Edges, app.MeshOnly ? app.Mesh?.Vertices : null) : null)
+            .Select(b => b.Data is SelItem it
+                ? SelItem.IsSectionKind(it.Kind)
+                    ? (app.SectionItemValid(it) ? it : null)
+                    : SelItem.RemapItem(it, app.Faces, app.Edges, app.MeshOnly ? app.Mesh?.Vertices : null)
+                : null)
             .Where(it => it != null && Allowed(it!))
             .Select(it => Convert(it!))
             .Where(x => x != null)
@@ -342,13 +399,15 @@ internal sealed class MeasureToolPanel : PropertyPanel
         if (items.Count == 0) return FirstPrompt();
         if (items.Count >= 2) return "";
         var kind = items[0].Kind;
+        var vertex = kind is SelKinds.Vertex or SelKinds.SectionVertex;
+        var edge = kind is SelKinds.Edge or SelKinds.SectionEdge;
         return tool switch
         {
             MeasureTool.PointToPoint => "Select the second vertex",
-            MeasureTool.PointToLine => kind == SelKinds.Vertex ? "Select an edge" : "Select a vertex",
-            MeasureTool.PointToFace => kind == SelKinds.Vertex ? "Select a planar face" : "Select a vertex",
+            MeasureTool.PointToLine => vertex ? "Select an edge" : "Select a vertex",
+            MeasureTool.PointToFace => vertex ? "Select a planar face" : "Select a vertex",
             MeasureTool.LineToLine => "Select the second edge",
-            MeasureTool.LineToFace => kind == SelKinds.Edge ? "Select a planar face" : "Select an edge",
+            MeasureTool.LineToFace => edge ? "Select a planar face" : "Select an edge",
             MeasureTool.FaceToFace => "Select the second planar face",
             MeasureTool.Angle => "Select a second line edge or planar face",
             _ => "",
@@ -368,20 +427,23 @@ internal sealed class MeasureToolPanel : PropertyPanel
         return (mixed ? Math.Asin(c) : Math.Acos(c)) * 180 / Math.PI;
     }
 
-    /// <summary>Point of a line edge closest to the plane along its normal; the edge's middle when parallel.</summary>
-    private static Vec3 NearestOnEdgeToPlane(EdgeInfo e, Vec3 origin, Vec3 n)
+    /// <summary>Point of a line segment closest to the plane along its normal; its middle when parallel.</summary>
+    private static Vec3 NearestOnEdgeToPlane(Vec3 a, Vec3 b, Vec3 mid, Vec3 origin, Vec3 n)
     {
-        var sa = Vec.Dot(Vec.Sub(e.A, origin), n);
-        var sb = Vec.Dot(Vec.Sub(e.B, origin), n);
+        var sa = Vec.Dot(Vec.Sub(a, origin), n);
+        var sb = Vec.Dot(Vec.Sub(b, origin), n);
         var delta = sb - sa;
-        if (Math.Abs(delta) < 1e-9) return e.Mid;
-        return Vec.Lerp(e.A, e.B, Math.Clamp(-sa / delta, 0, 1));
+        if (Math.Abs(delta) < 1e-9) return mid;
+        return Vec.Lerp(a, b, Math.Clamp(-sa / delta, 0, 1));
     }
 
     private static MeasureTarget? TargetOf(SelItem it) =>
         it.Kind == SelKinds.Face ? MeasureTarget.Face(it.Index)
         : it.Kind == SelKinds.Edge ? MeasureTarget.Edge(it.Index)
-        : it.Kind == SelKinds.Vertex ? MeasureTarget.Vertex(it.P) : null;
+        : it.Kind == SelKinds.Vertex ? MeasureTarget.Vertex(it.P)
+        : it.Kind == SelKinds.SectionFace ? MeasureTarget.SectionFace(it.Index)
+        : it.Kind == SelKinds.SectionEdge ? MeasureTarget.SectionEdge(it.Index)
+        : it.Kind == SelKinds.SectionVertex ? MeasureTarget.SectionVertex(it.Index, it.P) : null;
 
     private static bool Finite(Vec3 p) => double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z);
 
@@ -394,6 +456,15 @@ internal sealed class MeasureToolPanel : PropertyPanel
             if (edge.Center is not Vec3 center) return null;
             var axis = edge.Axis is Vec3 ax && Vec.Len(ax) > 1e-9 ? Vec.Normalize(ax) : new Vec3(0, 0, 1);
             var radial = Vec.Sub(edge.Mid, center);
+            var dir = Vec.Len(radial) > 1e-9 ? Vec.Normalize(radial) : Vec.Perpendicular(axis);
+            if (!Finite(center) || !Finite(dir)) return null;
+            return (center, center + dir * radius);
+        }
+        if (it.Kind == SelKinds.SectionEdge && app.SectionEdgeOf(it) is { } se)
+        {
+            if (se.Center is not Vec3 center) return null;
+            var axis = se.Axis is Vec3 ax && Vec.Len(ax) > 1e-9 ? Vec.Normalize(ax) : new Vec3(0, 0, 1);
+            var radial = Vec.Sub(se.Mid, center);
             var dir = Vec.Len(radial) > 1e-9 ? Vec.Normalize(radial) : Vec.Perpendicular(axis);
             if (!Finite(center) || !Finite(dir)) return null;
             return (center, center + dir * radius);
@@ -450,6 +521,9 @@ internal sealed class MeasureToolPanel : PropertyPanel
         Vec3? Rep(SelItem it) =>
             it.Kind == SelKinds.Face && it.Index >= 0 && it.Index < app.Faces.Count ? app.Faces[it.Index].Center
             : it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count ? app.Edges[it.Index].Mid
+            : it.Kind == SelKinds.SectionFace ? app.SectionFaceOf(it)?.Center
+            : it.Kind == SelKinds.SectionEdge ? app.SectionEdgeOf(it)?.Mid
+            : it.Kind == SelKinds.SectionVertex ? (app.SectionVertexOf(it)?.P ?? it.P)
             : null;
         if (Rep(a) is Vec3 pa && Rep(b) is Vec3 pb && Finite(pa) && Finite(pb)) return (pa + pb) * 0.5;
         return null;
@@ -458,18 +532,35 @@ internal sealed class MeasureToolPanel : PropertyPanel
     private bool EdgeGeom(SelItem it, out Vec3 point, out Vec3 dir, out Vec3 mid)
     {
         point = default; dir = default; mid = default;
-        if (it.Kind != SelKinds.Edge || it.Index < 0 || it.Index >= app.Edges.Count) return false;
-        var e = app.Edges[it.Index];
-        if (!Finite(e.A) || !Finite(e.B) || !Finite(e.Mid)) return false;
+        Vec3 a, b, m;
+        if (it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count)
+        {
+            var e = app.Edges[it.Index];
+            a = e.A; b = e.B; m = e.Mid;
+        }
+        else if (it.Kind == SelKinds.SectionEdge && app.SectionEdgeOf(it) is { } se)
+        {
+            a = se.A; b = se.B; m = se.Mid;
+        }
+        else return false;
+        if (!Finite(a) || !Finite(b) || !Finite(m)) return false;
         if (DirOf(it) is not Vec3 dv || !UnitDir(dv, out dir)) return false;
-        point = Vec.Dist(e.A, e.B) > 1e-9 ? e.A : e.Mid;
-        mid = e.Mid;
+        point = Vec.Dist(a, b) > 1e-9 ? a : m;
+        mid = m;
         return true;
     }
 
     private bool FaceGeom(SelItem it, out Vec3 point, out Vec3 normal, out Vec3 center)
     {
         point = default; normal = default; center = default;
+        if (it.Kind == SelKinds.SectionFace)
+        {
+            if (app.SectionFaceOf(it) is not { } sf) return false;
+            if (NormalOf(it) is not Vec3 snv || !UnitDir(snv, out normal)) return false;
+            point = Finite(sf.Center) ? sf.Center : sf.Frame.O;
+            center = point;
+            return Finite(point) && Finite(center);
+        }
         if (it.Kind != SelKinds.Face || it.Index < 0 || it.Index >= app.Faces.Count) return false;
         var f = app.Faces[it.Index];
         if (NormalOf(it) is not Vec3 nv || !UnitDir(nv, out normal)) return false;
@@ -642,7 +733,12 @@ internal sealed class MeasureToolPanel : PropertyPanel
                         rows.Add(radius);
                         rows.Add(diameter);
                     }
-                    if (it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count && app.Edges[it.Index].Center is Vec3 c)
+                    Vec3? center = null;
+                    if (it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count && app.Edges[it.Index].Center is Vec3 ec)
+                        center = ec;
+                    else if (it.Kind == SelKinds.SectionEdge && app.SectionEdgeOf(it)?.Center is Vec3 sc)
+                        center = sc;
+                    if (center is Vec3 c)
                         rows.Add(("Center", Xyz(c)));
                     candidate = RadiusAnnotation(it, rad);
                 }
@@ -671,19 +767,25 @@ internal sealed class MeasureToolPanel : PropertyPanel
             }
             else if (tool is MeasureTool.PointToFace or MeasureTool.LineToFace)
             {
-                var faceItem = a.Kind == SelKinds.Face ? a : b;
-                var otherItem = a.Kind == SelKinds.Face ? b : a;
+                var faceItem = a.Kind == SelKinds.Face || a.Kind == SelKinds.SectionFace ? a : b;
+                var otherItem = a.Kind == SelKinds.Face || a.Kind == SelKinds.SectionFace ? b : a;
                 Vec3? onEntity = null;
-                if (NormalOf(faceItem) is Vec3 nv && faceItem.Index >= 0 && faceItem.Index < app.Faces.Count)
+                if (FaceGeom(faceItem, out var origin, out var n, out _))
                 {
-                    var face = app.Faces[faceItem.Index];
-                    var n = Vec.Normalize(nv);
-                    var origin = face.Frame?.O ?? face.Center;
-                    if (tool == MeasureTool.PointToFace && otherItem.Kind == SelKinds.Vertex)
-                        onEntity = otherItem.P;
-                    else if (tool == MeasureTool.LineToFace && otherItem.Kind == SelKinds.Edge
-                        && otherItem.Index >= 0 && otherItem.Index < app.Edges.Count)
-                        onEntity = NearestOnEdgeToPlane(app.Edges[otherItem.Index], origin, n);
+                    if (tool == MeasureTool.PointToFace && otherItem.Kind is SelKinds.Vertex or SelKinds.SectionVertex)
+                        onEntity = otherItem.Kind == SelKinds.SectionVertex
+                            ? (app.SectionVertexOf(otherItem)?.P ?? otherItem.P)
+                            : otherItem.P;
+                    else if (tool == MeasureTool.LineToFace)
+                    {
+                        if (otherItem.Kind == SelKinds.Edge && otherItem.Index >= 0 && otherItem.Index < app.Edges.Count)
+                        {
+                            var e = app.Edges[otherItem.Index];
+                            onEntity = NearestOnEdgeToPlane(e.A, e.B, e.Mid, origin, n);
+                        }
+                        else if (otherItem.Kind == SelKinds.SectionEdge && app.SectionEdgeOf(otherItem) is { } se)
+                            onEntity = NearestOnEdgeToPlane(se.A, se.B, se.Mid, origin, n);
+                    }
                     if (onEntity is Vec3 p)
                     {
                         var signed = Vec.Dot(Vec.Sub(p, origin), n);

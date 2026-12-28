@@ -84,6 +84,13 @@ public class GpuShadingTests
         };
     }
 
+    /// <summary>The exact cut face of <see cref="Cube"/> on the plane x = 0 (normal +X, offset 0).</summary>
+    internal static float[] CubeCapX0() => new[]
+    {
+        0f, -1f, -1f, 0f, 1f, -1f, 0f, 1f, 1f,
+        0f, -1f, -1f, 0f, 1f, 1f, 0f, -1f, 1f,
+    };
+
     // One linear-light colour per cube face, with the selected and hovered states the CPU
     // resolves into the same base and tint the shader is handed.
     private static readonly byte[] FaceColors =

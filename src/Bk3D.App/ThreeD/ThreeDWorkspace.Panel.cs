@@ -32,7 +32,70 @@ internal sealed partial class ThreeDWorkspace
 
     internal Renderer Renderer => _viewport.Renderer;
 
-    internal MeasureResult Measure(MeasureTarget a, MeasureTarget b) => _session.Measure(a, b);
+    internal MeasureResult Measure(MeasureTarget a, MeasureTarget b)
+    {
+        if (MeasureTarget.IsSectionKind(a.Kind) || MeasureTarget.IsSectionKind(b.Kind))
+        {
+            var sm = _session.SectionFor(Renderer.Section) ?? throw new FeatureError("There is no active section to measure");
+            return _session.MeasureSection(sm, a, b);
+        }
+        return _session.Measure(a, b);
+    }
+
+    internal SectionModel? CurrentSection => _session.SectionFor(Renderer.Section);
+
+    internal string SectionTokenNow => _session.SectionTokenNow(Renderer.Section);
+
+    internal bool SectionItemCurrent(SelItem it) =>
+        SelItem.IsSectionKind(it.Kind) && Renderer.Section != null && it.SectionKey.Length > 0 && it.SectionKey == SectionTokenNow;
+
+    internal SectionFaceInfo? SectionFaceOf(SelItem it)
+    {
+        if (it.Kind != SelKinds.SectionFace || !SectionItemCurrent(it)) return null;
+        var sm = CurrentSection;
+        if (sm == null || it.SectionKey != _session.SectionToken(sm)) return null;
+        return it.Index >= 0 && it.Index < sm.Faces.Count ? sm.Faces[it.Index] : null;
+    }
+
+    internal SectionEdgeInfo? SectionEdgeOf(SelItem it)
+    {
+        if (it.Kind != SelKinds.SectionEdge || !SectionItemCurrent(it)) return null;
+        var sm = CurrentSection;
+        if (sm == null || it.SectionKey != _session.SectionToken(sm)) return null;
+        return it.Index >= 0 && it.Index < sm.Edges.Count ? sm.Edges[it.Index] : null;
+    }
+
+    internal SectionVertexInfo? SectionVertexOf(SelItem it)
+    {
+        if (it.Kind != SelKinds.SectionVertex || !SectionItemCurrent(it)) return null;
+        var sm = CurrentSection;
+        if (sm == null || it.SectionKey != _session.SectionToken(sm)) return null;
+        return it.Index >= 0 && it.Index < sm.Vertices.Count ? sm.Vertices[it.Index] : null;
+    }
+
+    internal bool SectionItemValid(SelItem it) => it.Kind switch
+    {
+        SelKinds.SectionFace => SectionFaceOf(it) != null,
+        SelKinds.SectionEdge => SectionEdgeOf(it) != null,
+        SelKinds.SectionVertex => SectionVertexOf(it) != null,
+        _ => false,
+    };
+
+    internal void PruneSectionSelection()
+    {
+        var token = SectionTokenNow;
+        _session.Selection.RemoveWhere(it => SelItem.IsSectionKind(it.Kind) && it.SectionKey != token);
+        if (_session.Selection.Hover is { } h && SelItem.IsSectionKind(h.Kind) && h.SectionKey != token)
+            _session.Selection.SetHover(null);
+    }
+
+    internal void SyncSectionState(bool refresh = true)
+    {
+        PruneSectionSelection();
+        _panel?.OnSectionChanged();
+        if (refresh) _viewport.RefreshStates();
+        _commands.NotifyChanged();
+    }
 
     internal MassProperties? GetMassProperties() => _session.MassProperties();
 
@@ -80,11 +143,16 @@ internal sealed partial class ThreeDWorkspace
         {
             foreach (var it in b.Items)
             {
-                var r = it.Item != null && (it.Item.Kind == SelKinds.Face || it.Item.Kind == SelKinds.Edge)
-                    ? SelItem.RemapItem(it.Item, _session.Faces, _session.Edges)
-                    : it.Item;
+                var r = it.Item == null ? null
+                    : SelItem.IsSectionKind(it.Item.Kind)
+                        ? (SectionItemCurrent(it.Item) ? it.Item : null)
+                        : (it.Item.Kind == SelKinds.Face || it.Item.Kind == SelKinds.Edge)
+                            ? SelItem.RemapItem(it.Item, _session.Faces, _session.Edges)
+                            : it.Item;
                 if (r != null) output.Add(r);
-                if (it.Highlights != null) output.AddRange(it.Highlights());
+                if (it.Highlights != null)
+                    foreach (var h in it.Highlights())
+                        if (!SelItem.IsSectionKind(h.Kind) || SectionItemCurrent(h)) output.Add(h);
             }
         }
         return output;

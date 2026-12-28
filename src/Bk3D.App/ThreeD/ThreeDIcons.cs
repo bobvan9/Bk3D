@@ -1,7 +1,8 @@
 // The parametric icon set: the CAD glyphs of ui/icons.ts (24px grid, 1.5px
 // round strokes) and the Lucide glyphs it maps, in the SVG markup subset
 // SvgIcons paints. Accent and soft fills become translucent currentColor
-// fills, so the icons stay one ink colour like the rest of the chrome.
+// fills, so the glyphs stay one ink colour by default; the ribbon adds its
+// multicolour tone plan from ThreeDIconStyle.
 
 namespace Bk3D.App.ThreeD;
 

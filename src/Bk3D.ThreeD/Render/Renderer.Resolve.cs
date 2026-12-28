@@ -1,10 +1,11 @@
 // S4: the tail of a GPU frame stays on the GPU. At supersample 2 the face and edge passes cost about
 // a millisecond at 3200x1800, and the two readbacks that follow them - colour and depth, 23 MB each -
 // cost nine. Those arrays only exist because the software passes after the faces need them: the cut
-// face of a section, the tool solids, the line and point batches, the translucent preview. A frame
-// with none of them, which is the plain shaded model this workspace shows most of the time, can have
-// its box filter and its over-budget FXAA fallback run as pixel shaders and come back once, at output
-// size, so the frame pays for a fifth of the bytes and none of the CPU's downsample pass.
+// face of a section without GPU cap triangles, the tool solids, the line and point batches, the
+// translucent preview. A frame with none of them, which is the plain shaded model this workspace
+// shows most of the time, can have its box filter and its over-budget FXAA fallback run as pixel
+// shaders and come back once, at output size, so the frame pays for a fifth of the bytes and none
+// of the CPU's downsample pass.
 //
 // The shaders are the rasteriser's own arithmetic moved, so the picture is the one that was approved
 // for supersampling and for the FXAA fallback: the same sample positions, the same edge-direction
@@ -33,14 +34,14 @@ public sealed partial class Renderer
     /// <summary>
     /// Finishes a GPU frame without the rasteriser, and reports whether it did. Every clause that
     /// declines is one of the blocks in DrawSoftware that would have run after the faces: the section's
-    /// cap, the preview body or tool mesh, and the solid, line, point and triangle batches. The edge
-    /// overlay is not a clause of its own, because GpuEdgeOverlay declines a frame exactly when
-    /// DrawSoftware's edge conditions are empty too.
+    /// cap when the GPU did not draw one, the preview body or tool mesh, and the solid, line, point
+    /// and triangle batches. The edge overlay is not a clause of its own, because GpuEdgeOverlay
+    /// declines a frame exactly when DrawSoftware's edge conditions are empty too.
     /// </summary>
     private bool TryGpuComposite()
     {
         if (GpuReadbackForced || !_facesOnGpu) return false;
-        if (Section != null || _previewMesh != null) return false;
+        if ((Section != null && !_capOnGpu) || _previewMesh != null) return false;
         if (_solids.Count > 0 || _tris.Count > 0) return false;
         // Always-on-top annotations are painted onto the resolved output afterwards, so they do not
         // need the raster arrays; only a depth-tested batch, or a supersampled overlay whose target

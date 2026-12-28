@@ -316,6 +316,13 @@ public static partial class TranslationsZh
         m["Offset"] = "偏移";
         m["Selected"] = "所选";
         m["Flip side"] = "反转侧";
+        m["Section Face <{0}> ({1})"] = "剖面 <{0}> ({1})";
+        m["Section Edge <{0}> ({1})"] = "剖面边 <{0}> ({1})";
+        m["Section Vertex ({0}, {1}, {2})"] = "剖面顶点 ({0}, {1}, {2})";
+        m["Section Face  Area {0} {1}²"] = "剖面  面积 {0} {1}²";
+        m["Section Edge ({0})  Length {1}"] = "剖面边 ({0})  长度 {1}";
+        m["Section Vertex  {0}"] = "剖面顶点  {0}";
+        m["Section geometry"] = "剖面几何";
         m["Select a plane or planar face before starting to cut along it. Press OK to keep the section active; run Section View again to turn it off."] = "请先选择基准面或平面面，再沿其剖切。按“确定”保留剖面；再次运行“剖面视图”可将其关闭。";
         m["Select a plane or planar face first."] = "请先选择基准面或平面面。";
         m["Select in the graphics area"] = "在图形区中选择";

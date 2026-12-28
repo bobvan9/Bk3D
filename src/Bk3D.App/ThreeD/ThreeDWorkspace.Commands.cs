@@ -359,8 +359,8 @@ internal sealed partial class ThreeDWorkspace
             if (r.Section != null && _panel is not SectionPanel)
             {
                 r.Section = null;
+                SyncSectionState();
                 r.RequestRender();
-                _commands.NotifyChanged();
                 return;
             }
             OpenPanel(new SectionPanel(this));
@@ -568,6 +568,25 @@ internal sealed partial class ThreeDWorkspace
                 var p = it.P;
                 var xyz = FormatGroup(new[] { p.X / u.Scale, p.Y / u.Scale, p.Z / u.Scale }, dec);
                 return Loc.F("Vertex  {0}", string.Join(", ", xyz));
+            }
+            case SelKinds.SectionFace:
+            {
+                if (SectionFaceOf(it) is not { } f) return Loc.T("Section geometry");
+                var area = FormatGroup(new[] { f.Area / (u.Scale * u.Scale) }, dec)[0];
+                return Loc.F("Section Face  Area {0} {1}²", area, u.Length);
+            }
+            case SelKinds.SectionEdge:
+            {
+                if (SectionEdgeOf(it) is not { } e) return Loc.T("Section geometry");
+                var s = Loc.F("Section Edge ({0})  Length {1}", Loc.T(e.Type), Len(e.Length));
+                if (e.Radius is double er && er != 0) s += Loc.F("  Radius {0}", Len(er));
+                return s;
+            }
+            case SelKinds.SectionVertex:
+            {
+                if (SectionVertexOf(it) is not { } v) return Loc.T("Section geometry");
+                var xyz = FormatGroup(new[] { v.P.X / u.Scale, v.P.Y / u.Scale, v.P.Z / u.Scale }, dec);
+                return Loc.F("Section Vertex  {0}", string.Join(", ", xyz));
             }
             case SelKinds.Plane:
             {

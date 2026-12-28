@@ -736,19 +736,55 @@ public sealed partial class ModelBuilder
 
     public MeasureResult Measure(MeasureTarget a, MeasureTarget b)
     {
+        if (MeasureTarget.IsSectionKind(a.Kind) || MeasureTarget.IsSectionKind(b.Kind))
+            throw new FeatureError("There is no active section to measure");
+        return MeasureShapes(a, b, null);
+    }
+
+    /// <summary>Measures section faces/edges/vertices (and model entities against them) on a cutting plane.</summary>
+    public MeasureResult MeasureSection(SectionModel section, MeasureTarget a, MeasureTarget b)
+    {
+        if (current.MeshBody != null) throw new FeatureError("Mesh parts do not have section geometry");
+        return MeasureShapes(a, b, section);
+    }
+
+    private MeasureResult MeasureShapes(MeasureTarget a, MeasureTarget b, SectionModel? section)
+    {
         if (current.MeshBody != null) return current.MeshBody.Measure(a, b);
         Sh ShapeOf(MeasureTarget t)
         {
             if (t.Kind == "vertex") return Occ.MakeVertex(t.P);
+            if (t.Kind == "sectionFace")
+            {
+                if (section == null) throw new FeatureError("There is no active section to measure");
+                if (t.Index < 0 || t.Index >= section.Faces.Count) throw new FeatureError("Section face not found");
+                return section.Faces[t.Index].Shape;
+            }
+            if (t.Kind == "sectionEdge")
+            {
+                if (section == null) throw new FeatureError("There is no active section to measure");
+                if (t.Index < 0 || t.Index >= section.Edges.Count) throw new FeatureError("Section edge not found");
+                return section.Edges[t.Index].Shape;
+            }
+            if (t.Kind == "sectionVertex")
+            {
+                if (section == null) throw new FeatureError("There is no active section to measure");
+                if (t.Index < 0 || t.Index >= section.Vertices.Count) throw new FeatureError("Section vertex not found");
+                return Occ.MakeVertex(section.Vertices[t.Index].P);
+            }
             if (t.Kind == "face")
             {
                 var f = t.Index >= 0 && t.Index < current.Faces.Count ? current.Faces[t.Index].Shape : null;
                 if (f == null) throw new FeatureError("Face not found");
                 return f;
             }
-            var edges = EdgesOf(current);
-            if (t.Index < 0 || t.Index >= edges.Count) throw new FeatureError("Edge not found");
-            return edges[t.Index].Shape;
+            if (t.Kind == "edge")
+            {
+                var edges = EdgesOf(current);
+                if (t.Index < 0 || t.Index >= edges.Count) throw new FeatureError("Edge not found");
+                return edges[t.Index].Shape;
+            }
+            throw new FeatureError("Unsupported measure target");
         }
         var s1 = ShapeOf(a);
         var s2 = ShapeOf(b);

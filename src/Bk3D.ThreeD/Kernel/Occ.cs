@@ -904,10 +904,15 @@ public static partial class Occ
                 Diagnostics.Report("OCCT: face triangulation lookup failed", err);
                 tri = null;
             }
-            if (tri == null) continue;
-            var nbNodes = tri.NbNodes();
-            var nbTris = tri.NbTriangles();
-            if (nbNodes == 0 || nbTris == 0) continue;
+            var nbNodes = tri?.NbNodes() ?? 0;
+            var nbTris = tri?.NbTriangles() ?? 0;
+            if (tri == null || nbNodes == 0 || nbTris == 0)
+            {
+                var fallback = TriangulateFaceFallback(face, tolerance, angular);
+                if (fallback is null || fallback.Points.Length == 0 || fallback.Triangles.Length == 0) continue;
+                AppendFallbackFace(fallback, face, positions, normals, indices, faceGroups, HashOf(fsh));
+                continue;
+            }
             var hasTf = !loc.IsIdentity();
             var tf = hasTf ? loc.Transformation() : new gp_Trsf();
             var pts = new Vec3[nbNodes + 1];
@@ -967,6 +972,371 @@ public static partial class Occ
             Indices = indices.ToArray(),
             FaceGroups = faceGroups.ToArray(),
         };
+    }
+
+    private sealed class FallbackFaceMesh
+    {
+        public Vec3[] Points { get; init; } = Array.Empty<Vec3>();
+        public int[] Triangles { get; init; } = Array.Empty<int>();
+    }
+
+    private static long FaceEdgeKey(int a, int b) =>
+        a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+
+    private static double PolygonArea(List<(double U, double V)> pts)
+    {
+        double sum = 0;
+        for (var i = 0; i < pts.Count; i++)
+        {
+            var j = (i + 1) % pts.Count;
+            sum += pts[i].U * pts[j].V - pts[j].U * pts[i].V;
+        }
+        return sum * 0.5;
+    }
+
+    private static double TurnAngle(Vec3 a, Vec3 b, Vec3 c)
+    {
+        var u = Vec.Sub(b, a);
+        var v = Vec.Sub(c, b);
+        var lu = Vec.Len(u);
+        var lv = Vec.Len(v);
+        if (lu < 1e-12 || lv < 1e-12) return 0;
+        var dot = (u.X * v.X + u.Y * v.Y + u.Z * v.Z) / (lu * lv);
+        dot = Math.Max(-1, Math.Min(1, dot));
+        return Math.Acos(dot);
+    }
+
+    private static List<(double U, double V)>? SampleFaceWire(
+        TopoDS_Wire wire, TopoDS_Face face, BRepAdaptor_Surface surf, double tolerance, double angular)
+    {
+        var raw = new List<List<(double U, double V)>>();
+        var ex = new TopExp_Explorer(wire, TopAbs_ShapeEnum.TopAbs_EDGE);
+        while (ex.More())
+        {
+            var edge = TopoDS.Edge(ex.Current());
+            double f = 0, l = 0;
+            var c2 = BRep_Tool.CurveOnSurface(edge, face, ref f, ref l);
+            if (c2 == null) return null;
+            (double U, double V) Eval(double t)
+            {
+                var p = c2.Value(t);
+                return (p.X(), p.Y());
+            }
+            var list = new List<(double U, double V)>();
+            void Rec(double a, double b, (double U, double V) pa, (double U, double V) pb, int depth)
+            {
+                if (depth >= 14 || Math.Abs(b - a) <= 1e-12 * (1 + Math.Abs(a) + Math.Abs(b))) return;
+                var m = 0.5 * (a + b);
+                var pm = Eval(m);
+                var qa = surf.Value(pa.U, pa.V);
+                var qm = surf.Value(pm.U, pm.V);
+                var qb = surf.Value(pb.U, pb.V);
+                var va = new Vec3(qa.X(), qa.Y(), qa.Z());
+                var vm = new Vec3(qm.X(), qm.Y(), qm.Z());
+                var vb = new Vec3(qb.X(), qb.Y(), qb.Z());
+                var mid = new Vec3((va.X + vb.X) * 0.5, (va.Y + vb.Y) * 0.5, (va.Z + vb.Z) * 0.5);
+                if (Vec.Dist(vm, mid) <= tolerance && TurnAngle(va, vm, vb) <= angular) return;
+                Rec(a, m, pa, pm, depth + 1);
+                list.Add(pm);
+                Rec(m, b, pm, pb, depth + 1);
+            }
+            var p0 = Eval(f);
+            var p1 = Eval(l);
+            list.Add(p0);
+            Rec(f, l, p0, p1, 0);
+            list.Add(p1);
+            var clean = new List<(double U, double V)>();
+            foreach (var p in list)
+            {
+                if (clean.Count == 0 || Math.Abs(clean[^1].U - p.U) > 1e-7 || Math.Abs(clean[^1].V - p.V) > 1e-7)
+                    clean.Add(p);
+            }
+            if (clean.Count >= 2) raw.Add(clean);
+            ex.Next();
+        }
+        if (raw.Count == 0) return null;
+        // Edges may be inverted with respect to their pcurves; stitch the loop geometrically.
+        var loop = new List<(double U, double V)>(raw[0]);
+        raw.RemoveAt(0);
+        double Gap((double U, double V) a, (double U, double V) b) =>
+            Math.Sqrt((a.U - b.U) * (a.U - b.U) + (a.V - b.V) * (a.V - b.V));
+        while (raw.Count > 0)
+        {
+            var end = loop[^1];
+            var best = -1;
+            var rev = false;
+            var bestD = double.MaxValue;
+            for (var i = 0; i < raw.Count; i++)
+            {
+                var d0 = Gap(end, raw[i][0]);
+                if (d0 < bestD) { bestD = d0; best = i; rev = false; }
+                var d1 = Gap(end, raw[i][^1]);
+                if (d1 < bestD) { bestD = d1; best = i; rev = true; }
+            }
+            var seg = raw[best];
+            if (rev) seg.Reverse();
+            foreach (var p in seg)
+                if (Gap(loop[^1], p) > 1e-7) loop.Add(p);
+            raw.RemoveAt(best);
+        }
+        if (loop.Count > 1 && Gap(loop[0], loop[^1]) < 1e-5) loop.RemoveAt(loop.Count - 1);
+        return loop.Count >= 3 ? loop : null;
+    }
+
+    private static FallbackFaceMesh? TriangulateFaceFallback(TopoDS_Face face, double tolerance, double angular)
+    {
+        try
+        {
+            var surf = new BRepAdaptor_Surface(face, true);
+            var loops = new List<List<(double U, double V)>>();
+            foreach (var wsh in SubShapes(face, TopoKind.wire))
+            {
+                var loop = SampleFaceWire(TopoDS.Wire(wsh), face, surf, tolerance, angular);
+                if (loop is { Count: >= 3 }) loops.Add(loop);
+            }
+            if (loops.Count == 0) return null;
+            loops.Sort((a, b) => Math.Abs(PolygonArea(b)).CompareTo(Math.Abs(PolygonArea(a))));
+            var pln = new gp_Pln(new gp_Pnt(0, 0, 0), new gp_Dir(0, 0, 1));
+            BRepBuilderAPI_MakeFace? maker = null;
+            foreach (var loop in loops)
+            {
+                var poly = new BRepBuilderAPI_MakePolygon();
+                foreach (var p in loop) poly.Add(new gp_Pnt(p.U, p.V, 0));
+                poly.Close();
+                if (!poly.IsDone()) continue;
+                var wire = poly.Wire();
+                if (maker == null) maker = new BRepBuilderAPI_MakeFace(pln, wire, true);
+                else maker.Add(wire);
+            }
+            if (maker == null || !maker.IsDone()) return null;
+            var planar = maker.Face();
+            _ = new BRepMesh_IncrementalMesh(planar, 0.01, false, angular, false);
+            var tloc = new TopLoc_Location();
+            var tri = BRep_Tool.Triangulation(planar, tloc);
+            if (tri == null || tri.NbNodes() < 3 || tri.NbTriangles() == 0) return null;
+
+            var us = new List<double>();
+            var vs = new List<double>();
+            var pts = new List<Vec3>();
+            var nodeCount = tri.NbNodes();
+            for (var i = 1; i <= nodeCount; i++)
+            {
+                var p = tri.Node(i);
+                us.Add(p.X());
+                vs.Add(p.Y());
+                var q = surf.Value(p.X(), p.Y());
+                pts.Add(new Vec3(q.X(), q.Y(), q.Z()));
+            }
+            var tris = new List<int>();
+            var triCount = tri.NbTriangles();
+            for (var t = 1; t <= triCount; t++)
+            {
+                var tr = tri.Triangle(t);
+                int a = tr.Value(1) - 1, b = tr.Value(2) - 1, c = tr.Value(3) - 1;
+                var area2 = (us[b] - us[a]) * (vs[c] - vs[a]) - (us[c] - us[a]) * (vs[b] - vs[a]);
+                if (Math.Abs(area2) < 1e-15) continue;
+                if (area2 < 0) (b, c) = (c, b);
+                tris.Add(a);
+                tris.Add(b);
+                tris.Add(c);
+            }
+            if (tris.Count == 0) return null;
+            RefineFallbackMesh(surf, us, vs, pts, tris, tolerance, angular);
+            return new FallbackFaceMesh { Points = pts.ToArray(), Triangles = tris.ToArray() };
+        }
+        catch (Exception err) when (err is not OutOfMemoryException and not OperationCanceledException)
+        {
+            Diagnostics.Report("OCCT: face fallback triangulation failed", err);
+            return null;
+        }
+    }
+
+    private static void RefineFallbackMesh(
+        BRepAdaptor_Surface surf, List<double> us, List<double> vs, List<Vec3> pts, List<int> tris,
+        double tolerance, double angular)
+    {
+        const int maxRounds = 12;
+        const int maxTriangles = 200_000;
+        var boundary = new HashSet<long>();
+        var counts = new Dictionary<long, int>();
+        for (var i = 0; i < tris.Count; i += 3)
+        {
+            for (var k = 0; k < 3; k++)
+            {
+                var key = FaceEdgeKey(tris[i + k], tris[i + (k + 1) % 3]);
+                counts[key] = counts.GetValueOrDefault(key) + 1;
+            }
+        }
+        foreach (var kv in counts) if (kv.Value == 1) boundary.Add(kv.Key);
+        var splitCache = new Dictionary<long, bool>();
+        for (var round = 0; round < maxRounds && tris.Count / 3 < maxTriangles; round++)
+        {
+            splitCache.Clear();
+            bool EdgeNeedsSplit(int a, int b)
+            {
+                var key = FaceEdgeKey(a, b);
+                if (boundary.Contains(key)) return false;
+                if (splitCache.TryGetValue(key, out var cached)) return cached;
+                var pa = pts[a];
+                var pb = pts[b];
+                var um = 0.5 * (us[a] + us[b]);
+                var vm = 0.5 * (vs[a] + vs[b]);
+                var q = surf.Value(um, vm);
+                var pm = new Vec3(q.X(), q.Y(), q.Z());
+                var mid = new Vec3((pa.X + pb.X) * 0.5, (pa.Y + pb.Y) * 0.5, (pa.Z + pb.Z) * 0.5);
+                var need = Vec.Dist(pm, mid) > tolerance || TurnAngle(pa, pm, pb) > angular;
+                splitCache[key] = need;
+                return need;
+            }
+            var marked = new HashSet<long>();
+            for (var i = 0; i < tris.Count; i += 3)
+            {
+                int a = tris[i], b = tris[i + 1], c = tris[i + 2];
+                if (EdgeNeedsSplit(a, b)) marked.Add(FaceEdgeKey(a, b));
+                if (EdgeNeedsSplit(b, c)) marked.Add(FaceEdgeKey(b, c));
+                if (EdgeNeedsSplit(c, a)) marked.Add(FaceEdgeKey(c, a));
+                var cu = (us[a] + us[b] + us[c]) / 3.0;
+                var cv = (vs[a] + vs[b] + vs[c]) / 3.0;
+                var qc = surf.Value(cu, cv);
+                var expected = new Vec3(
+                    (pts[a].X + pts[b].X + pts[c].X) / 3.0,
+                    (pts[a].Y + pts[b].Y + pts[c].Y) / 3.0,
+                    (pts[a].Z + pts[b].Z + pts[c].Z) / 3.0);
+                if (Vec.Dist(new Vec3(qc.X(), qc.Y(), qc.Z()), expected) > tolerance)
+                {
+                    var k0 = FaceEdgeKey(a, b);
+                    if (!boundary.Contains(k0)) marked.Add(k0);
+                    var k1 = FaceEdgeKey(b, c);
+                    if (!boundary.Contains(k1)) marked.Add(k1);
+                    var k2 = FaceEdgeKey(c, a);
+                    if (!boundary.Contains(k2)) marked.Add(k2);
+                }
+            }
+            if (marked.Count == 0) break;
+            if (tris.Count / 3 * 4 > maxTriangles) break;
+            var midIds = new Dictionary<long, int>();
+            foreach (var key in marked)
+            {
+                var a = (int)(key >> 32);
+                var b = (int)(uint)key;
+                var um = 0.5 * (us[a] + us[b]);
+                var vm = 0.5 * (vs[a] + vs[b]);
+                var q = surf.Value(um, vm);
+                us.Add(um);
+                vs.Add(vm);
+                pts.Add(new Vec3(q.X(), q.Y(), q.Z()));
+                midIds[key] = pts.Count - 1;
+            }
+            var next = new List<int>(tris.Count + marked.Count * 6);
+            for (var i = 0; i < tris.Count; i += 3)
+            {
+                int a = tris[i], b = tris[i + 1], c = tris[i + 2];
+                var m0 = midIds.TryGetValue(FaceEdgeKey(a, b), out var t0) ? t0 : -1;
+                var m1 = midIds.TryGetValue(FaceEdgeKey(b, c), out var t1) ? t1 : -1;
+                var m2 = midIds.TryGetValue(FaceEdgeKey(c, a), out var t2) ? t2 : -1;
+                var cnt = (m0 >= 0 ? 1 : 0) + (m1 >= 0 ? 1 : 0) + (m2 >= 0 ? 1 : 0);
+                if (cnt == 0)
+                {
+                    next.Add(a); next.Add(b); next.Add(c);
+                }
+                else if (cnt == 3)
+                {
+                    next.Add(a); next.Add(m0); next.Add(m2);
+                    next.Add(m0); next.Add(b); next.Add(m1);
+                    next.Add(m2); next.Add(m1); next.Add(c);
+                    next.Add(m0); next.Add(m1); next.Add(m2);
+                }
+                else if (cnt == 1)
+                {
+                    if (m0 >= 0)
+                    {
+                        next.Add(a); next.Add(m0); next.Add(c);
+                        next.Add(m0); next.Add(b); next.Add(c);
+                    }
+                    else if (m1 >= 0)
+                    {
+                        next.Add(b); next.Add(m1); next.Add(a);
+                        next.Add(m1); next.Add(c); next.Add(a);
+                    }
+                    else
+                    {
+                        next.Add(c); next.Add(m2); next.Add(b);
+                        next.Add(m2); next.Add(a); next.Add(b);
+                    }
+                }
+                else if (m0 >= 0 && m1 >= 0)
+                {
+                    next.Add(m0); next.Add(b); next.Add(m1);
+                    next.Add(a); next.Add(m0); next.Add(m1);
+                    next.Add(a); next.Add(m1); next.Add(c);
+                }
+                else if (m1 >= 0 && m2 >= 0)
+                {
+                    next.Add(m1); next.Add(c); next.Add(m2);
+                    next.Add(b); next.Add(m1); next.Add(m2);
+                    next.Add(b); next.Add(m2); next.Add(a);
+                }
+                else
+                {
+                    next.Add(m2); next.Add(a); next.Add(m0);
+                    next.Add(c); next.Add(m2); next.Add(m0);
+                    next.Add(c); next.Add(m0); next.Add(b);
+                }
+            }
+            tris.Clear();
+            tris.AddRange(next);
+        }
+    }
+
+    private static void AppendFallbackFace(
+        FallbackFaceMesh mesh, TopoDS_Face face,
+        List<float> positions, List<float> normals, List<uint> indices, List<int> faceGroups, int hash)
+    {
+        var pts = mesh.Points;
+        var tris = mesh.Triangles;
+        var baseIndex = positions.Count / 3;
+        for (var i = 0; i < pts.Length; i++)
+        {
+            positions.Add((float)pts[i].X);
+            positions.Add((float)pts[i].Y);
+            positions.Add((float)pts[i].Z);
+        }
+        var flip = face.Orientation() == TopAbs_Orientation.TopAbs_REVERSED;
+        var nsum = new Vec3[pts.Length];
+        var start = indices.Count;
+        for (var t = 0; t + 2 < tris.Length; t += 3)
+        {
+            int i1 = tris[t], i2 = tris[t + 1], i3 = tris[t + 2];
+            var p1 = pts[i1];
+            var p2 = pts[i2];
+            var p3 = pts[i3];
+            var n = Vec.Cross(Vec.Sub(p2, p1), Vec.Sub(p3, p1));
+            if (flip) n = Vec.Neg(n);
+            nsum[i1] = Vec.Add(nsum[i1], n);
+            nsum[i2] = Vec.Add(nsum[i2], n);
+            nsum[i3] = Vec.Add(nsum[i3], n);
+            indices.Add((uint)(baseIndex + i1));
+            if (flip)
+            {
+                indices.Add((uint)(baseIndex + i3));
+                indices.Add((uint)(baseIndex + i2));
+            }
+            else
+            {
+                indices.Add((uint)(baseIndex + i2));
+                indices.Add((uint)(baseIndex + i3));
+            }
+        }
+        for (var i = 0; i < pts.Length; i++)
+        {
+            var n = Vec.Len(nsum[i]) > 1e-20 ? Vec.Normalize(nsum[i]) : new Vec3(0, 0, 1);
+            normals.Add((float)n.X);
+            normals.Add((float)n.Y);
+            normals.Add((float)n.Z);
+        }
+        faceGroups.Add(start);
+        faceGroups.Add(indices.Count - start);
+        faceGroups.Add(hash);
     }
 
     public static EdgeMeshRaw MeshEdgesOf(Sh shape, double tolerance, double angular, CancellationToken cancel = default)

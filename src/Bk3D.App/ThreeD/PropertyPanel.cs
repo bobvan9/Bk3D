@@ -29,6 +29,7 @@ internal abstract class PropertyPanel
     public virtual PickFilter Filter() => ActiveBox?.Filter ?? new PickFilter();
     public virtual bool OnPick(SelItem item, bool additive) => ActiveBox != null && ActiveBox.Toggle(item, additive);
     public virtual void OnBuild(BuildResult res) { }
+    public virtual void OnSectionChanged() { }
     public virtual void Dispose() { }
     internal virtual void Rebind(ThreeDWorkspace workspace) { }
     internal virtual void ReleaseOverlay() { }
@@ -163,8 +164,13 @@ internal sealed class SelectionBox
         return true;
     }
 
-    private static string? Named(SelItem? x) =>
-        x != null && (x.Kind == SelKinds.Face || x.Kind == SelKinds.Edge) ? x.Kind + ":" + x.Name : null;
+    private static string? Named(SelItem? x)
+    {
+        if (x == null) return null;
+        if (SelItem.IsSectionKind(x.Kind))
+            return x.Kind + ":" + x.SectionKey + ":" + x.Index;
+        return x.Kind == SelKinds.Face || x.Kind == SelKinds.Edge ? x.Kind + ":" + x.Name : null;
+    }
 
     internal void RemoveAt(int i)
     {
