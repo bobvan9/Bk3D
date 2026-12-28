@@ -41,10 +41,11 @@ public sealed class UpdateEngine
         CancellationToken ct = default,
         Func<ReleaseInfo, Action<UpdateProgress>?, CancellationToken, Task<string>>? download = null,
         Func<string, Task>? launch = null,
-        Func<ReleaseInfo, CancellationToken, Task<bool>>? beforeInstall = null)
+        Func<ReleaseInfo, CancellationToken, Task<bool>>? beforeInstall = null,
+        Func<string, FileStream>? openLocalFile = null)
     {
         download ??= _download ?? ((release, progress, token) =>
-            UpdateFeed.DownloadInstallerAsync(_downloadHttp, release, progress, token, _cacheDir, _log));
+            UpdateFeed.DownloadInstallerAsync(_downloadHttp, release, progress, token, _cacheDir, _log, openLocalFile));
         launch ??= _launch ?? (path => Task.Run(() => LaunchInstaller(path, currentVersion, reason)));
 
         emit?.Invoke(new UpdateMessage

@@ -339,9 +339,10 @@ internal sealed class UpdateHostServer
                             return await WaitForProceedAsync(reader, reason, release, token).ConfigureAwait(false);
                         };
                     }
+                    var openLocalFile = CreateIntranetOpener(pipe, reason);
                     outcome = await _engine.RunAsync(current, reason,
                         message => channel.Writer.TryWrite(message), ct,
-                        beforeInstall: beforeInstall).ConfigureAwait(false);
+                        beforeInstall: beforeInstall, openLocalFile: openLocalFile).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -365,6 +366,40 @@ internal sealed class UpdateHostServer
         {
             _updateGate.Release();
         }
+    }
+
+    /// <summary>
+    /// Opens the intranet installer under the named pipe client's identity. The service
+    /// runs as LocalSystem in session 0, so it cannot use the signed-in user's saved
+    /// SMB credential directly; impersonating the client lets the redirector use it.
+    /// The returned stream stays usable after impersonation is reverted, and the copy
+    /// still writes only into the SYSTEM-only update cache.
+    /// </summary>
+    private Func<string, FileStream> CreateIntranetOpener(NamedPipeServerStream pipe, string reason)
+    {
+        return path =>
+        {
+            try
+            {
+                FileStream? stream = null;
+                pipe.RunAsClient(() =>
+                {
+                    stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024,
+                        FileOptions.Asynchronous | FileOptions.SequentialScan);
+                });
+                if (stream == null)
+                    throw new IOException("The intranet installer could not be opened.");
+                _log($"update ({reason}): opened the intranet installer with the signed-in user's credentials.");
+                return stream;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                           or InvalidOperationException or ObjectDisposedException
+                                           or System.ComponentModel.Win32Exception)
+            {
+                _log($"update ({reason}): opening the intranet installer as the signed-in user failed: {ex.Message}");
+                throw new IOException("The intranet installer could not be accessed as the signed-in user: " + ex.Message, ex);
+            }
+        };
     }
 
     private async Task<bool> WaitForProceedAsync(StreamReader reader, string reason, ReleaseInfo release, CancellationToken ct)

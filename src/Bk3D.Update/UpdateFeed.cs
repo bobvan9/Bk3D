@@ -151,13 +151,15 @@ public static class UpdateFeed
 
     public static Task<string> DownloadInstallerAsync(HttpClient downloadHttp, ReleaseInfo release,
         Action<UpdateProgress>? progress, CancellationToken ct,
-        string? cacheDir = null, Action<string, Exception?>? log = null) =>
-        DownloadInstallerAsync(downloadHttp, release, DownloadSources(release), progress, ct, cacheDir, log);
+        string? cacheDir = null, Action<string, Exception?>? log = null,
+        Func<string, FileStream>? openLocalFile = null) =>
+        DownloadInstallerAsync(downloadHttp, release, DownloadSources(release), progress, ct, cacheDir, log, openLocalFile);
 
     /// <summary>Downloads the installer into the update cache, trying each source until one passes the size and digest checks.</summary>
     public static async Task<string> DownloadInstallerAsync(HttpClient downloadHttp, ReleaseInfo release,
         IReadOnlyList<UpdateSourceCandidate> sources, Action<UpdateProgress>? progress, CancellationToken ct,
-        string? cacheDir = null, Action<string, Exception?>? log = null)
+        string? cacheDir = null, Action<string, Exception?>? log = null,
+        Func<string, FileStream>? openLocalFile = null)
     {
         var file = Path.GetFileName(SetupFileName(release));
         var dir = cacheDir ?? Path.Combine(Path.GetTempPath(), "Bk3D", "Updates");
@@ -173,7 +175,7 @@ public static class UpdateFeed
             try
             {
                 if (source.Source == UpdateSource.Intranet)
-                    await CopyFromLocalAsync(source.Location, temp, release.AssetSize, progress, ct).ConfigureAwait(false);
+                    await CopyFromLocalAsync(source.Location, temp, release.AssetSize, progress, ct, openLocalFile).ConfigureAwait(false);
                 else
                     await CopyFromHttpAsync(downloadHttp, source.Location, temp, release.AssetSize, progress, ct).ConfigureAwait(false);
                 await Task.Run(() => VerifyInstaller(temp, release), ct).ConfigureAwait(false);
@@ -199,26 +201,39 @@ public static class UpdateFeed
     }
 
     private static async Task CopyFromLocalAsync(string path, string temp, long expectedSize,
-        Action<UpdateProgress>? progress, CancellationToken ct)
+        Action<UpdateProgress>? progress, CancellationToken ct, Func<string, FileStream>? openLocalFile)
     {
-        if (IsUncPath(path))
+        if (IsUncPath(path) && !await ShareReachableAsync(path, ct).ConfigureAwait(false))
+            throw new IOException("The intranet share is unreachable.");
+        FileStream input;
+        if (openLocalFile != null)
         {
-            if (!await ShareReachableAsync(path, ct).ConfigureAwait(false))
-                throw new IOException("The intranet share is unreachable.");
-            // File metadata calls on a share block; keep them off the UI thread.
-            var length = await Task.Run(() =>
-            {
-                var info = new FileInfo(path);
-                return info.Exists ? info.Length : -1L;
-            }, ct).ConfigureAwait(false);
-            if (length < 0)
-                throw new FileNotFoundException("The installer is not on the intranet share.", path);
-            if (expectedSize > 0 && length != expectedSize)
-                throw new IOException($"The installer on the intranet share is {length} bytes; expected {expectedSize}.");
+            // The service runs as LocalSystem, which has no saved credential for the share; the caller
+            // opens the file under the signed-in user's token and hands the handle back for copying.
+            input = await Task.Run(() => openLocalFile(path), ct).ConfigureAwait(false);
         }
-        await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        var total = expectedSize > 0 ? expectedSize : input.Length;
+        else
+        {
+            // File metadata calls on a share block; keep them off the UI thread.
+            var length = -1L;
+            if (IsUncPath(path))
+            {
+                length = await Task.Run(() =>
+                {
+                    var info = new FileInfo(path);
+                    return info.Exists ? info.Length : -1L;
+                }, ct).ConfigureAwait(false);
+                if (length < 0)
+                    throw new FileNotFoundException("The installer is not on the intranet share.", path);
+            }
+            input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
+        await using var inputScope = input;
+        var fileLength = input.Length;
+        if (expectedSize > 0 && fileLength != expectedSize)
+            throw new IOException($"The installer on the intranet share is {fileLength} bytes; expected {expectedSize}.");
+        var total = expectedSize > 0 ? expectedSize : fileLength;
         await using var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024, FileOptions.Asynchronous);
         await CopyWithProgressAsync(input, output, total, progress, ct).ConfigureAwait(false);
     }

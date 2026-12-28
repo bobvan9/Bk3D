@@ -50,6 +50,10 @@ public static partial class TranslationsZh
         m["A new version of Bk3D has been released. Bk3D will exit, reinstall the new version, and start again automatically after installation."] =
             "有新版本发布了。软件将退出并重新安装新版，安装完成后会自动重新启动。";
         m["Installing in {0} seconds..."] = "{0} 秒后将自动退出并安装新版…";
+        m["Downloading the new version. Keep Bk3D open; installation will start automatically when the download finishes."] =
+            "正在下载新版本安装包。请保持 Bk3D 打开，下载完成后会自动提示安装。";
+        m["Downloading update..."] = "正在下载更新…";
+        m["Downloading update... {0}% ({1} / {2})"] = "正在下载更新… {0}%（{1} / {2}）";
         m["Save your changes before updating Bk3D."] = "当前有未保存的文档，请先保存后再更新 Bk3D。";
         m["An update is already in progress."] = "已有更新正在进行中，请稍候。";
         m["The elevation prompt was declined."] = "已取消管理员授权，无法启动安装程序。";

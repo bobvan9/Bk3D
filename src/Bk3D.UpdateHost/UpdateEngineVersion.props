@@ -2,6 +2,6 @@
   <PropertyGroup>
     <!-- Bump whenever Bk3D.UpdateHost or Bk3D.Update changes so Bk3D upgrades
          stop and replace the update service. App-only releases leave it unchanged. -->
-    <UpdateEngineVersion>1.0.0.2</UpdateEngineVersion>
+    <UpdateEngineVersion>1.0.0.3</UpdateEngineVersion>
   </PropertyGroup>
 </Project>

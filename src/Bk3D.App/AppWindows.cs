@@ -15,6 +15,7 @@ internal sealed class AppWindows : IDisposable
     private readonly List<MainWindow> _forms = new();
     private readonly TrayIcon? _tray;
     private MainWindow? _lastActive;
+    private UpdateDownloadNoticeDialog? _updateDownloadNotice;
     private bool _hintShown;
     private bool _exiting;
     private bool _updateExit;
@@ -36,6 +37,7 @@ internal sealed class AppWindows : IDisposable
         {
             AppLog.Warn("Tray icon could not be created.", ex);
         }
+        UpdateService.AutoStatusChanged += OnAutoUpdateStatusChanged;
         UpdateService.StartAutoUpdater(HasUnsavedWork, ShowUpdateNotice, RequestExitForUpdate);
     }
 
@@ -258,6 +260,7 @@ internal sealed class AppWindows : IDisposable
     {
         if (_exiting) return;
         _exiting = true;
+        CloseUpdateDownloadNotice();
         AppLog.Info("Exit requested.");
         var forms = _forms.ToArray();
         foreach (var form in forms)
@@ -272,12 +275,71 @@ internal sealed class AppWindows : IDisposable
         return unsaved;
     }
 
+    /// <summary>Shows the download progress notice as soon as a newer release is detected.</summary>
+    private void OnAutoUpdateStatusChanged()
+    {
+        if (_disposed) return;
+        try
+        {
+            _marshal.BeginInvoke((Action)SyncUpdateDownloadNotice);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        {
+            // The window manager is shutting down.
+        }
+    }
+
+    private void SyncUpdateDownloadNotice()
+    {
+        var status = UpdateService.AutoStatus;
+        if (!_disposed && !_updateExit && status.Phase == AutoUpdatePhase.Downloading && status.Release != null)
+        {
+            if (_updateDownloadNotice is { IsDisposed: false }) return;
+            var owner = _lastActive is { IsDisposed: false, Visible: true } active
+                ? active
+                : _forms.LastOrDefault(f => !f.IsDisposed && f.Visible);
+            var dialog = UpdateDownloadNoticeDialog.For(status.Release);
+            _updateDownloadNotice = dialog;
+            AppLog.Info($"Showing update download notice for Bk3D {status.Release.Version}.");
+            try
+            {
+                if (owner != null) dialog.Show(owner);
+                else dialog.Show();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("The update download notice could not be shown.", ex);
+                _updateDownloadNotice = null;
+                try { dialog.CloseNotice(); }
+                catch (Exception closeEx) { AppLog.Warn("The update download notice could not be closed.", closeEx); }
+            }
+            return;
+        }
+        CloseUpdateDownloadNotice();
+    }
+
+    private void CloseUpdateDownloadNotice()
+    {
+        var dialog = _updateDownloadNotice;
+        _updateDownloadNotice = null;
+        if (dialog == null) return;
+        try
+        {
+            dialog.CloseNotice();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The update download notice could not be closed.", ex);
+        }
+    }
+
     /// <summary>Shows the countdown notice before an automatic update installs; blocks until it finishes.</summary>
     private bool ShowUpdateNotice(string version)
     {
         var shown = false;
         RunOnUi(() =>
         {
+            CloseUpdateDownloadNotice();
             if (_disposed || _updateExit) return;
             var owner = _lastActive is { IsDisposed: false, Visible: true } active
                 ? active
@@ -308,6 +370,7 @@ internal sealed class AppWindows : IDisposable
     private void ExitForUpdateOnUi()
     {
         if (_disposed || _updateExit) return;
+        CloseUpdateDownloadNotice();
         _exiting = true;
         _updateExit = true;
         AppLog.Info("Exiting for the installer; Bk3D will start again after installation.");
@@ -336,6 +399,7 @@ internal sealed class AppWindows : IDisposable
 
     private void ExitThread()
     {
+        CloseUpdateDownloadNotice();
         try { _app.Shutdown(); }
         catch (InvalidOperationException) { }
     }
@@ -344,7 +408,10 @@ internal sealed class AppWindows : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        UpdateService.AutoStatusChanged -= OnAutoUpdateStatusChanged;
         UpdateService.StopAutoUpdater();
+        try { RunOnUi(CloseUpdateDownloadNotice); }
+        catch (Exception ex) { AppLog.Warn("The update download notice could not be closed during shutdown.", ex); }
         _tray?.Dispose();
         if (ReferenceEquals(Current, this)) Current = null;
         _marshal.Dispose();
