@@ -738,20 +738,27 @@ public sealed partial class ModelBuilder
     {
         if (MeasureTarget.IsSectionKind(a.Kind) || MeasureTarget.IsSectionKind(b.Kind))
             throw new FeatureError("There is no active section to measure");
-        return MeasureShapes(a, b, null);
+        return MeasureShapes(a, b, null, null);
     }
 
     /// <summary>Measures section faces/edges/vertices (and model entities against them) on a cutting plane.</summary>
     public MeasureResult MeasureSection(SectionModel section, MeasureTarget a, MeasureTarget b)
     {
         if (current.MeshBody != null) throw new FeatureError("Mesh parts do not have section geometry");
-        return MeasureShapes(a, b, section);
+        return MeasureShapes(a, b, section, section);
     }
 
-    private MeasureResult MeasureShapes(MeasureTarget a, MeasureTarget b, SectionModel? section)
+    /// <summary>Measures with separate section models for the two targets, so points on different planes work.</summary>
+    public MeasureResult MeasureSection(SectionModel? sectionA, SectionModel? sectionB, MeasureTarget a, MeasureTarget b)
+    {
+        if (current.MeshBody != null) throw new FeatureError("Mesh parts do not have section geometry");
+        return MeasureShapes(a, b, sectionA, sectionB);
+    }
+
+    private MeasureResult MeasureShapes(MeasureTarget a, MeasureTarget b, SectionModel? sectionA, SectionModel? sectionB)
     {
         if (current.MeshBody != null) return current.MeshBody.Measure(a, b);
-        Sh ShapeOf(MeasureTarget t)
+        Sh ShapeOf(MeasureTarget t, SectionModel? section)
         {
             if (t.Kind == "vertex") return Occ.MakeVertex(t.P);
             if (t.Kind == "sectionFace")
@@ -786,8 +793,8 @@ public sealed partial class ModelBuilder
             }
             throw new FeatureError("Unsupported measure target");
         }
-        var s1 = ShapeOf(a);
-        var s2 = ShapeOf(b);
+        var s1 = ShapeOf(a, sectionA);
+        var s2 = ShapeOf(b, sectionB);
         var r = Occ.DistShapeShape(s1, s2);
         return new MeasureResult { Distance = r.Distance, P1 = r.P1, P2 = r.P2 };
     }

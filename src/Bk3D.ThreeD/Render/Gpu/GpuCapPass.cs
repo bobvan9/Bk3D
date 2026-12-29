@@ -85,15 +85,20 @@ internal sealed unsafe class GpuCapPass : IDisposable
 
     private const int Stride = 12;
 
+    private struct Slot
+    {
+        public ID3D11Buffer? Verts;
+        public int VertCap;
+        public float[]? Tris;
+    }
+
     private readonly ID3D11VertexShader vs;
     private readonly ID3D11PixelShader ps;
     private readonly ID3D11InputLayout layout;
     private readonly ID3D11Buffer consts;
     private readonly ID3D11RasterizerState raster;
     private readonly ID3D11DepthStencilState depthState;
-    private ID3D11Buffer? verts;
-    private int vertCap;
-    private float[]? boundTris;
+    private readonly Slot[] slots = new Slot[3];
 
     public GpuCapPass(GpuDevice gpu)
     {
@@ -133,26 +138,26 @@ internal sealed unsafe class GpuCapPass : IDisposable
     /// <summary>Draws the cap triangles over the current target, testing and writing depth.</summary>
     public void Render(GpuDevice gpu, float[] triangles, GpuCapConst constants)
     {
-        var count = triangles.Length - triangles.Length % 9;
-        var vertices = count / 3;
-        if (vertices < 3) return;
-        var ctx = gpu.Context;
-        if (verts is null || vertices > vertCap)
-        {
-            vertCap = Math.Max(Round(vertices), vertCap * 2);
-            verts?.Dispose();
-            verts = gpu.Device.CreateBuffer((uint)(vertCap * Stride), BindFlags.VertexBuffer,
-                ResourceUsage.Dynamic, CpuAccessFlags.Write, ResourceOptionFlags.None, 0u);
-            boundTris = null;
-        }
-        if (!ReferenceEquals(boundTris, triangles))
-        {
-            gpu.Upload(verts!, MemoryMarshal.AsBytes(triangles.AsSpan(0, count)));
-            boundTris = triangles;
-        }
-        var c = constants;
-        gpu.Upload(consts, MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<GpuCapConst, byte>(ref c), GpuCapConst.Size));
+        Begin(gpu);
+        DrawSlot(gpu, 0, triangles, constants);
+    }
 
+    /// <summary>Draws one cut-face group per active section plane, each in its palette colour.</summary>
+    public void Render(GpuDevice gpu, IReadOnlyList<SectionCapGroup> groups, Camera camera, RenderTheme theme)
+    {
+        Begin(gpu);
+        var count = Math.Min(groups.Count, slots.Length);
+        for (var i = 0; i < count; i++)
+        {
+            var group = groups[i];
+            if (group?.Triangles is not { Length: >= 9 } triangles) continue;
+            DrawSlot(gpu, i, triangles, GpuCapConst.From(camera, SectionPalette.ColorOf(theme, group.Plane)));
+        }
+    }
+
+    private void Begin(GpuDevice gpu)
+    {
+        var ctx = gpu.Context;
         ctx.OMSetRenderTargets(gpu.RenderTarget, gpu.Depth);
         ctx.OMSetDepthStencilState(depthState, 0);
         ctx.OMSetBlendState(null);
@@ -163,11 +168,35 @@ internal sealed unsafe class GpuCapPass : IDisposable
         });
         ctx.IASetInputLayout(layout);
         ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
-        ctx.IASetVertexBuffers(0, new[] { verts! }, new uint[] { Stride }, new uint[] { 0 });
         ctx.VSSetShader(vs, null, 0);
         ctx.PSSetShader(ps, null, 0);
         ctx.VSSetConstantBuffer(0, consts);
         ctx.PSSetConstantBuffer(0, consts);
+    }
+
+    private void DrawSlot(GpuDevice gpu, int index, float[] triangles, GpuCapConst constants)
+    {
+        var count = triangles.Length - triangles.Length % 9;
+        var vertices = count / 3;
+        if (vertices < 3) return;
+        ref var slot = ref slots[index];
+        if (slot.Verts is null || vertices > slot.VertCap)
+        {
+            slot.VertCap = Math.Max(Round(vertices), slot.VertCap * 2);
+            slot.Verts?.Dispose();
+            slot.Verts = gpu.Device.CreateBuffer((uint)(slot.VertCap * Stride), BindFlags.VertexBuffer,
+                ResourceUsage.Dynamic, CpuAccessFlags.Write, ResourceOptionFlags.None, 0u);
+            slot.Tris = null;
+        }
+        if (!ReferenceEquals(slot.Tris, triangles))
+        {
+            gpu.Upload(slot.Verts!, MemoryMarshal.AsBytes(triangles.AsSpan(0, count)));
+            slot.Tris = triangles;
+        }
+        var c = constants;
+        gpu.Upload(consts, MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<GpuCapConst, byte>(ref c), GpuCapConst.Size));
+        var ctx = gpu.Context;
+        ctx.IASetVertexBuffers(0, new[] { slot.Verts! }, new uint[] { Stride }, new uint[] { 0 });
         ctx.Draw((uint)vertices, 0);
     }
 
@@ -180,14 +209,16 @@ internal sealed unsafe class GpuCapPass : IDisposable
 
     public void Dispose()
     {
-        verts?.Dispose();
+        for (var i = 0; i < slots.Length; i++)
+        {
+            slots[i].Verts?.Dispose();
+            slots[i] = default;
+        }
         layout.Dispose();
         ps.Dispose();
         vs.Dispose();
         consts.Dispose();
         raster.Dispose();
         depthState.Dispose();
-        verts = null;
-        boundTris = null;
     }
 }

@@ -693,11 +693,11 @@ public class GpuBackendTests
             for (var x = 2; x < Size - 2; x++)
             {
                 var i = y * Size + x;
-                var c1 = IsCap(a[i]); var c2 = IsCap(b[i]);
+                var c1 = IsCapX(a[i]); var c2 = IsCapX(b[i]);
                 if (c1) capCpu++;
                 if (c2) capGpu++;
                 if (c1 && c2) capBoth++;
-                if (IsCap(plain[i])) capPlain++;
+                if (IsCapX(plain[i])) capPlain++;
                 var d = Step(a[i], b[i]);
                 if (d > worst) { worst = d; at = $"{x},{y}: {a[i]:X8} vs {b[i]:X8}"; }
                 if (d > 16) over16++;
@@ -715,6 +715,62 @@ public class GpuBackendTests
             $"the cut faces are {capCpu} and {capGpu} pixels, only {capBoth} shared");
         Assert.True(over16 <= 70, $"{over16} pixels differ by more than 16 steps, worst {worst} at {at}");
         Assert.True(depth.bad == 0, $"{depth.bad} interior depth values differ, worst {depth.worst:E2}");
+    }
+
+    [Theory]
+    [InlineData("warp")]
+    [InlineData("hardware")]
+    public void OrthogonalSectionPlanesMatchTheSoftwareFrame(string tier)
+    {
+        Renderer Mk(BackendMode mode)
+        {
+            var r = NewRenderer(mode, ViewNames.Isometric, false, 6, CubeWithEdges(), 6, tier: Tier(tier));
+            r.SetSections(new[]
+            {
+                new SectionPlane(new Vec3(1, 0, 0), 0),
+                new SectionPlane(new Vec3(0, 1, 0), 0),
+                new SectionPlane(new Vec3(0, 0, 1), 0),
+            });
+            return r;
+        }
+        var plain = Frame(NewRenderer(BackendMode.Cpu, ViewNames.Isometric, false, 6, CubeWithEdges(), 6));
+        var cpu = Mk(BackendMode.Cpu);
+        var gpu = Mk(BackendMode.Gpu);
+        var a = Frame(cpu);
+        var b = Frame(gpu);
+        Assert.Equal("gpu", gpu.ActiveBackend);
+        Assert.True(gpu.EdgesOnGpu, "the overlay stayed on the rasteriser");
+
+        var capX = 0; var capY = 0; var capZ = 0;
+        var capXCpu = 0; var capXGpu = 0; var capXBoth = 0;
+        var capPlain = 0;
+        var worst = 0; var over16 = 0; var at = "";
+        for (var y = 2; y < Size - 2; y++)
+            for (var x = 2; x < Size - 2; x++)
+            {
+                var i = y * Size + x;
+                var c1 = IsCap(a[i]); var c2 = IsCap(b[i]);
+                if (IsCapX(a[i])) { capX++; capXCpu++; }
+                if (IsCapColor(a[i], CapPixelY)) capY++;
+                if (IsCapColor(a[i], CapPixelZ)) capZ++;
+                if (IsCapX(b[i])) capXGpu++;
+                if (IsCapX(a[i]) && IsCapX(b[i])) capXBoth++;
+                if (IsCap(plain[i])) capPlain++;
+                var d = Step(a[i], b[i]);
+                if (d > worst) { worst = d; at = $"{x},{y}: {a[i]:X8} vs {b[i]:X8}"; }
+                if (d > 16) over16++;
+            }
+        var depth = DepthDiff(cpu, gpu);
+        Assert.True(capPlain == 0, $"the uncut frame already shows {capPlain} cap pixels");
+        Assert.True(capX > 300, $"the YZ plane only filled {capX} red cap pixels");
+        Assert.True(capY > 300, $"the XZ plane only filled {capY} green cap pixels");
+        Assert.True(capZ > 300, $"the XY plane only filled {capZ} blue cap pixels");
+        Assert.True(capXBoth * 50 >= Math.Max(capXCpu, capXGpu) * 49,
+            $"the X cut face is {capXCpu} and {capXGpu} pixels, only {capXBoth} shared");
+        Assert.True(over16 <= 150, $"{over16} pixels differ by more than 16 steps, worst {worst} at {at}");
+        Assert.True(depth.bad == 0, $"{depth.bad} interior depth values differ, worst {depth.worst:E2}");
+        gpu.Dispose();
+        cpu.Dispose();
     }
 
     /// <summary>The exact cap triangles are a drop-in for the parity count over the mesh: same cut
@@ -741,7 +797,7 @@ public class GpuBackendTests
             for (var x = 2; x < Size - 2; x++)
             {
                 var i = y * Size + x;
-                var c1 = IsCap(a[i]); var c2 = IsCap(b[i]);
+                var c1 = IsCapX(a[i]); var c2 = IsCapX(b[i]);
                 if (c1) capParity++;
                 if (c2) capExact++;
                 if (c1 && c2) capBoth++;
@@ -786,7 +842,7 @@ public class GpuBackendTests
             for (var x = 2; x < Size - 2; x++)
             {
                 var i = y * Size + x;
-                var c1 = IsCap(a[i]); var c2 = IsCap(b[i]);
+                var c1 = IsCapX(a[i]); var c2 = IsCapX(b[i]);
                 if (c1) capCpu++;
                 if (c2) capGpu++;
                 if (c1 && c2) capBoth++;
@@ -802,17 +858,113 @@ public class GpuBackendTests
         cpu.Dispose();
     }
 
+    /// <summary>With one exact triangle group per active plane, the GPU cap pass draws each cut face
+    /// in its own axis colour instead of the first plane's colour, and matches the software groups.</summary>
+    [Theory]
+    [InlineData("warp", 1)]
+    [InlineData("hardware", 1)]
+    [InlineData("warp", 2)]
+    [InlineData("hardware", 2)]
+    public void GroupedSectionCapsPaintEachPlaneInItsOwnColorOnTheGpu(string tier, int ss)
+    {
+        var px = new SectionPlane(new Vec3(1, 0, 0), 0);
+        var py = new SectionPlane(new Vec3(0, 1, 0), 0);
+        var pz = new SectionPlane(new Vec3(0, 0, 1), 0);
+        var groups = new[]
+        {
+            // Cut face on x = 0 of the kept octant x,y,z <= 0.
+            new SectionCapGroup(px, new float[]
+            {
+                0, -1, -1, 0, 0, -1, 0, 0, 0,
+                0, -1, -1, 0, 0, 0, 0, -1, 0,
+            }),
+            new SectionCapGroup(py, new float[]
+            {
+                -1, 0, -1, 0, 0, -1, 0, 0, 0,
+                -1, 0, -1, 0, 0, 0, -1, 0, 0,
+            }),
+            new SectionCapGroup(pz, new float[]
+            {
+                -1, -1, 0, 0, -1, 0, 0, 0, 0,
+                -1, -1, 0, 0, 0, 0, -1, 0, 0,
+            }),
+        };
+        Renderer Mk(BackendMode mode)
+        {
+            var r = NewRenderer(mode, ViewNames.Isometric, false, 6, CubeWithEdges(), 6, tier: Tier(tier));
+            r.SuperSample = ss;
+            r.SetSections(new[] { px, py, pz });
+            r.SectionCaps = groups;
+            return r;
+        }
+        var cpu = Mk(BackendMode.Cpu);
+        var gpu = Mk(BackendMode.Gpu);
+        var a = Frame(cpu);
+        var b = Frame(gpu);
+        Assert.Equal("gpu", gpu.ActiveBackend);
+        Assert.True(gpu.CapOnGpu, "the grouped caps stayed on the rasteriser");
+        Assert.True(gpu.GpuComposited, "the grouped-cap frame came back through the rasteriser");
+
+        int Count(uint[] f, uint cap)
+        {
+            var n = 0;
+            for (var y = 2; y < Size - 2; y++)
+                for (var x = 2; x < Size - 2; x++)
+                    if (IsCapColor(f[y * Size + x], cap)) n++;
+            return n;
+        }
+        int Shared(uint cap)
+        {
+            var n = 0;
+            for (var y = 2; y < Size - 2; y++)
+                for (var x = 2; x < Size - 2; x++)
+                {
+                    var i = y * Size + x;
+                    if (IsCapColor(a[i], cap) && IsCapColor(b[i], cap)) n++;
+                }
+            return n;
+        }
+        var over16 = 0;
+        for (var y = 2; y < Size - 2; y++)
+            for (var x = 2; x < Size - 2; x++)
+                if (Step(a[y * Size + x], b[y * Size + x]) > 16) over16++;
+
+        foreach (var (cap, name) in new[]
+        {
+            (CapPixelX, "YZ red"), (CapPixelY, "XZ green"), (CapPixelZ, "XY blue"),
+        })
+        {
+            var ac = Count(a, cap);
+            var bc = Count(b, cap);
+            var shared = Shared(cap);
+            Assert.True(ac > 300, $"the software {name} cap only filled {ac} pixels");
+            Assert.True(bc > 300, $"the GPU {name} cap only filled {bc} pixels");
+            Assert.True(shared * 50 >= Math.Max(ac, bc) * 49,
+                $"the {name} caps are {ac} and {bc} pixels, only {shared} shared");
+        }
+        Assert.True(over16 <= 150, $"{over16} pixels differ by more than 16 steps");
+        Assert.True(b.SequenceEqual(Frame(gpu)), "a repeated grouped-cap frame is not stable");
+        gpu.Dispose();
+        cpu.Dispose();
+    }
+
     /// <summary>Channel step distance, i.e. the largest of the three byte differences.</summary>
     private static int Ch(uint p, int shift) => (int)((p >> shift) & 255);
 
     private static int Step(uint u, uint v) => Math.Max(Math.Abs(Ch(u, 16) - Ch(v, 16)),
         Math.Max(Math.Abs(Ch(u, 8) - Ch(v, 8)), Math.Abs(Ch(u, 0) - Ch(v, 0))));
 
-    /// <summary>The default theme's Cap (0.851, 0.486, 0.416) as Renderer.Pack stores it, and a test of
-    /// whether a pixel is that fill rather than a shaded face or the background.</summary>
-    private const uint CapPixel = 0xFFD97C6A;
+    /// <summary>The default theme's palette caps (X red, Y green, Z blue) as Renderer.Pack stores
+    /// them, and a test of whether a pixel is a cut fill rather than a shaded face or the background.</summary>
+    private const uint CapPixelX = 0xFFC0301F;
+    private const uint CapPixelY = 0xFF1B7433;
+    private const uint CapPixelZ = 0xFF2A5BD0;
 
-    private static bool IsCap(uint p) => Step(p, CapPixel) <= 2;
+    private static bool IsCapColor(uint p, uint cap) => Step(p, cap) <= 2;
+
+    private static bool IsCapX(uint p) => IsCapColor(p, CapPixelX);
+
+    private static bool IsCap(uint p) => IsCapX(p) || IsCapColor(p, CapPixelY) || IsCapColor(p, CapPixelZ);
 
     /// <summary>Depth difference over the pixels that sit in the middle of one covered face in both
     /// buffers, so a silhouette where the two fill rules disagree is not counted as a wrong number.</summary>

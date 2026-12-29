@@ -86,10 +86,11 @@ internal abstract class PropertyPanel
 
 internal static class PanelKit
 {
-    public static PmSectionNode Sec(string title, IEnumerable<PmNode?> children, bool collapsed = false, bool hasCheck = false, bool isChecked = false, Action<bool>? onCheck = null, string? icon = null) =>
-        new(title, children, collapsed, hasCheck, isChecked, onCheck, icon);
+    public static PmSectionNode Sec(string title, IEnumerable<PmNode?> children, bool collapsed = false, bool hasCheck = false, bool isChecked = false, Action<bool>? onCheck = null, string? icon = null, System.Drawing.Color? accent = null) =>
+        new(title, children, collapsed, hasCheck, isChecked, onCheck, icon, accent);
 
-    public static PmCheckNode Check(string label, bool isChecked, Action<bool> onChange) => new(label, isChecked, onChange);
+    public static PmCheckNode Check(string label, bool isChecked, Action<bool> onChange, System.Drawing.Color? accent = null) =>
+        new(label, isChecked, onChange, accent);
 }
 
 internal sealed class SelBoxItem

@@ -14,7 +14,7 @@ namespace Bk3D.App.ThreeD;
 
 internal enum PmHitKind
 {
-    Button, SectionHead, SectionCheck, Check, Flip, Select, SpinUp, SpinDown, NumberInput, SelBox, SelRemove, RelBtn, RelAction, Seg,
+    Button, SectionHead, SectionCheck, Check, Flip, Select, SpinUp, SpinDown, NumberInput, SelBox, SelRemove, RelBtn, RelAction, Seg, Slider,
 }
 
 internal readonly struct PmHit
@@ -640,12 +640,14 @@ internal sealed class PmCheckNode : PmNode
 {
     private readonly string label;
     private readonly Action<bool> onChange;
+    private readonly Color? accent;
     private bool checkedState;
 
-    public PmCheckNode(string label, bool isChecked, Action<bool> onChange)
+    public PmCheckNode(string label, bool isChecked, Action<bool> onChange, Color? accent = null)
     {
         this.label = label;
         this.onChange = onChange;
+        this.accent = accent;
         checkedState = isChecked;
     }
 
@@ -658,7 +660,7 @@ internal sealed class PmCheckNode : PmNode
     internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         var box = new RectangleF(Rect.X, Rect.Y + (Rect.Height - 15) / 2f, 15, 15);
-        ThreeDPmControl.PaintCheck(g, box, checkedState);
+        ThreeDPmControl.PaintCheck(g, box, checkedState, accent);
         ChromeStyle.Text(g, label, ChromeStyle.Ui(13), ThreeDTheme.Color("--text"),
             new RectangleF(Rect.X + 22, Rect.Y, Math.Max(0, Rect.Width - 22), Rect.Height));
     }
@@ -815,6 +817,7 @@ internal sealed class PmNumberNode : PmNode
     private readonly double? min;
     private readonly double? max;
     private readonly Action<double> onChange;
+    private readonly Color? accent;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 350 };
     private double current;
     private double atFocus;
@@ -835,7 +838,7 @@ internal sealed class PmNumberNode : PmNode
     internal float InputWidthCss => inputRect.Width;
 
     public PmNumberNode(string label, string? icon, double value, string kind, UnitContext ctx, double? min, double? max,
-        Action<double> onChange)
+        Action<double> onChange, Color? accent = null)
     {
         this.label = label;
         this.icon = icon;
@@ -844,6 +847,7 @@ internal sealed class PmNumberNode : PmNode
         this.min = min;
         this.max = max;
         this.onChange = onChange;
+        this.accent = accent;
         current = value;
         atFocus = value;
         Input = new TextBox
@@ -983,6 +987,19 @@ internal sealed class PmNumberNode : PmNode
         return true;
     }
 
+    internal void SetValue(double value)
+    {
+        if (retired) return;
+        CancelPending();
+        ClearInvalid();
+        current = value;
+        atFocus = value;
+        var text = Pm.ParamText(value, kind, ctx);
+        if (Input.Text != text) SetText(text);
+        Host?.SyncInputs();
+        Host?.Invalidate();
+    }
+
     internal void Step(int dir)
     {
         var r = Pm.ParseParam(Input.Text, kind, ctx);
@@ -1057,6 +1074,8 @@ internal sealed class PmNumberNode : PmNode
             ChromeStyle.Icon(g, ThreeDIcon(icon), iconRect, ThreeDTheme.Color("--text-2"));
         }
         var border = ThreeDTheme.Color("--border-strong");
+        var frame = accent is Color ac ? Color.FromArgb(150, ac) : border;
+        var sep = accent is Color asc ? Color.FromArgb(80, asc) : border;
         var panel = ThreeDTheme.Color("--panel");
         var panel2 = ThreeDTheme.Color("--panel-2");
         var inputFill = Invalid ? ThreeDTheme.Color("--danger-weak") : panel;
@@ -1066,24 +1085,24 @@ internal sealed class PmNumberNode : PmNode
         var hotDown = host.HoverKey == "dn:" + NodeId;
         ThreeDPmControl.FillSide(g, upRect, hotUp ? ThreeDTheme.Color("--hover") : panel2, 0, 3, 0, 0);
         ThreeDPmControl.FillSide(g, downRect, hotDown ? ThreeDTheme.Color("--hover") : panel2, 0, 0, 3, 0);
-        using (var sep = new Pen(border))
+        using (var sp = new Pen(sep))
         {
-            g.DrawLine(sep, btnsRect.X, btnsRect.Y, btnsRect.X, btnsRect.Bottom);
-            if (unitRect.Width > 0) g.DrawLine(sep, unitRect.X, unitRect.Y, unitRect.X, unitRect.Bottom);
-            g.DrawLine(sep, btnsRect.X, btnsRect.Y + RowH / 2f, btnsRect.Right, btnsRect.Y + RowH / 2f);
+            g.DrawLine(sp, btnsRect.X, btnsRect.Y, btnsRect.X, btnsRect.Bottom);
+            if (unitRect.Width > 0) g.DrawLine(sp, unitRect.X, unitRect.Y, unitRect.X, unitRect.Bottom);
+            g.DrawLine(sp, btnsRect.X, btnsRect.Y + RowH / 2f, btnsRect.Right, btnsRect.Y + RowH / 2f);
         }
         var cx = btnsRect.X + (BtnsW - 12) / 2f;
-        var chev = ThreeDTheme.Color("--text-2");
+        var chev = accent is Color cchev ? cchev : ThreeDTheme.Color("--text-2");
         ChromeStyle.Icon(g, ThreeDIcon("chevronUp"), new RectangleF(cx, btnsRect.Y + 2, 12, 12),
             hotUp ? ThreeDTheme.Color("--text") : chev);
         ChromeStyle.Icon(g, ThreeDIcon("chevronDown"), new RectangleF(cx, btnsRect.Y + RowH / 2f + 2, 12, 12),
             hotDown ? ThreeDTheme.Color("--text") : chev);
         if (unitRect.Width > 0)
             ChromeStyle.Text(g, Pm.UnitSuffix(kind, ctx), ChromeStyle.Ui(11), ThreeDTheme.Color("--text-2"), unitRect, StringAlignment.Center);
-        ThreeDPmControl.StrokeSpinFrame(g, spinRect, border);
+        ThreeDPmControl.StrokeSpinFrame(g, spinRect, frame);
         if (Input.Focused || Invalid)
         {
-            var c = Invalid ? ThreeDTheme.Color("--danger") : ThreeDTheme.Color("--accent");
+            var c = Invalid ? ThreeDTheme.Color("--danger") : accent ?? ThreeDTheme.Color("--accent");
             ThreeDPmControl.StrokeSpinFrame(g, inputRect, c);
         }
     }
@@ -1111,6 +1130,140 @@ internal sealed class PmNumberNode : PmNode
         if (icon != null && iconRect.Contains(p)) return new TipSpec(label);
         if (Invalid && TitleError.Length > 0 && inputRect.Contains(p)) return new TipSpec(TitleError);
         return null;
+    }
+}
+
+internal sealed class PmSliderNode : PmNode
+{
+    private const float RowH = 24f;
+    private const float ThumbR = 7f;
+    private const float TrackH = 4f;
+
+    private readonly double min;
+    private readonly double max;
+    private double step;
+    private readonly string tip;
+    private readonly Action<double> onChange;
+    private readonly Action? onCommit;
+    private readonly Color? accent;
+    private double value;
+    private bool dragging;
+    private RectangleF trackRect;
+
+    public PmSliderNode(double min, double max, double step, double value, Action<double> onChange,
+        Action? onCommit = null, string tip = "", Color? accent = null)
+    {
+        if (!(max > min)) max = min + 1;
+        this.min = min;
+        this.max = max;
+        this.step = step;
+        this.value = Math.Clamp(value, min, max);
+        this.onChange = onChange;
+        this.onCommit = onCommit;
+        this.tip = tip;
+        this.accent = accent;
+    }
+
+    internal string Key => "sld:" + NodeId;
+
+    internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
+    {
+        var travel = Math.Max(1f, w - ThumbR * 2);
+        trackRect = new RectangleF(x + ThumbR, y + (RowH - TrackH) / 2f, travel, TrackH);
+        Rect = new RectangleF(x, y, w, RowH);
+    }
+
+    internal override void Translate(float dx, float dy)
+    {
+        base.Translate(dx, dy);
+        trackRect = new RectangleF(trackRect.X + dx, trackRect.Y + dy, trackRect.Width, trackRect.Height);
+    }
+
+    private float XFor(double v)
+    {
+        var span = max - min;
+        var t = span > 0 ? (v - min) / span : 0;
+        return trackRect.X + (float)(Math.Clamp(t, 0, 1) * trackRect.Width);
+    }
+
+    internal override void Paint(UiGraphics g, ThreeDPmControl host)
+    {
+        var accent = this.accent ?? ThreeDTheme.Color("--accent");
+        var hot = dragging || host.HoverKey == Key;
+        var track = this.accent is Color tc ? Color.FromArgb(60, tc) : ThreeDTheme.Color("--border-strong");
+        ChromeStyle.Fill(g, trackRect, TrackH / 2f, track);
+        var cx = XFor(value);
+        var fillW = cx - trackRect.X;
+        if (fillW > 0.5f)
+            ChromeStyle.Fill(g, new RectangleF(trackRect.X, trackRect.Y, fillW, trackRect.Height), TrackH / 2f, accent);
+        var cy = trackRect.Y + trackRect.Height / 2f;
+        var thumb = new RectangleF(cx - ThumbR, cy - ThumbR, ThumbR * 2, ThumbR * 2);
+        if (dragging)
+        {
+            var edge = this.accent is Color dc ? Shade(dc, 0.18f) : ThreeDTheme.Color("--accent-hover");
+            ChromeStyle.Box(g, thumb, ThumbR, accent, edge, 1.5f);
+        }
+        else
+        {
+            Color fill;
+            if (hot) fill = this.accent is Color hc ? Color.FromArgb(70, hc) : ThreeDTheme.Color("--accent-weak");
+            else fill = ThreeDTheme.Color("--panel");
+            ChromeStyle.Box(g, thumb, ThumbR, fill, accent, hot ? 2f : 1.5f);
+        }
+    }
+
+    private static Color Shade(Color c, float amount)
+    {
+        var dark = c.R * 0.299 + c.G * 0.587 + c.B * 0.114 < 128;
+        int Mix(int v) => dark ? v + (int)Math.Round((255 - v) * amount) : v - (int)Math.Round(v * amount);
+        return Color.FromArgb(c.A, Mix(c.R), Mix(c.G), Mix(c.B));
+    }
+
+    internal override PmHit? Hit(PointF p) =>
+        Rect.Contains(p) ? new PmHit { Kind = PmHitKind.Slider, Node = this, Key = Key } : null;
+
+    internal override string? HoverAt(PointF p) => Rect.Contains(p) ? Key : null;
+
+    internal override TipSpec? TipAt(PointF p) =>
+        tip.Length > 0 && Rect.Contains(p) ? new TipSpec(tip) : null;
+
+    public void SyncValue(double next)
+    {
+        value = Math.Clamp(next, min, max);
+        Host?.Invalidate();
+    }
+
+    internal void SetStep(double next)
+    {
+        if (next > 0 && double.IsFinite(next)) step = next;
+    }
+
+    internal void BeginDrag(PointF p)
+    {
+        dragging = true;
+        DragTo(p);
+    }
+
+    internal void DragTo(PointF p)
+    {
+        if (!dragging) return;
+        var span = max - min;
+        var t = trackRect.Width > 0 ? (p.X - trackRect.X) / trackRect.Width : 0;
+        var next = min + Math.Clamp(t, 0, 1) * span;
+        if (step > 0) next = Math.Round(next / step, MidpointRounding.AwayFromZero) * step;
+        next = Math.Clamp(next, min, max);
+        if (next == value) return;
+        value = next;
+        onChange(value);
+        Host?.Invalidate();
+    }
+
+    internal void EndDrag()
+    {
+        if (!dragging) return;
+        dragging = false;
+        onCommit?.Invoke();
+        Host?.Invalidate();
     }
 }
 
@@ -1297,13 +1450,18 @@ internal sealed class PmSelBoxNode : PmNode
 
 internal sealed class PmSectionNode : PmNode
 {
+    private const float CardInset = 6f;
+    private const float CardPadX = 10f;
+    private const float CardPadY = 6f;
     private readonly string title;
     private readonly string? icon;
     private readonly bool hasCheck;
     private readonly Action<bool>? onCheck;
+    private readonly Color? accent;
     private bool checkedState;
     private RectangleF headRect;
     private RectangleF checkRect;
+    private RectangleF cardRect;
 
     public bool Collapsed { get; set; }
     public bool Checked { get => checkedState; set => checkedState = value; }
@@ -1311,13 +1469,14 @@ internal sealed class PmSectionNode : PmNode
     internal readonly PmStack Body;
 
     public PmSectionNode(string title, IEnumerable<PmNode?> children, bool collapsed = false, bool hasCheck = false,
-        bool isChecked = false, Action<bool>? onCheck = null, string? icon = null)
+        bool isChecked = false, Action<bool>? onCheck = null, string? icon = null, Color? accent = null)
     {
         this.title = title;
         this.icon = icon;
         this.hasCheck = hasCheck;
         checkedState = isChecked;
         this.onCheck = onCheck;
+        this.accent = accent;
         Collapsed = collapsed;
         Body = new PmStack(2, 10, 10, 10, 8, children.ToArray());
     }
@@ -1327,43 +1486,78 @@ internal sealed class PmSectionNode : PmNode
         var th = (float)Math.Ceiling(ChromeStyle.Measure(g, title, ChromeStyle.Ui(12, true)).Height);
         var contentH = Math.Max(Math.Max(th, 14f), Math.Max(hasCheck ? 14f : 0f, icon != null ? 16f : 0f));
         var headH = 8 + contentH + 8;
-        headRect = new RectangleF(x, y, w, headH);
-        checkRect = new RectangleF(x + 10, y + (headH - 14) / 2f, 14, 14);
-        var bottom = y + headH;
+        if (accent == null)
+        {
+            headRect = new RectangleF(x, y, w, headH);
+            checkRect = new RectangleF(x + 10, y + (headH - 14) / 2f, 14, 14);
+            var plainBottom = y + headH;
+            if (!Collapsed)
+            {
+                Body.Layout(g, host, x, plainBottom, w);
+                plainBottom = Body.Rect.Bottom;
+            }
+            cardRect = default;
+            Rect = new RectangleF(x, y, w, plainBottom - y + 1);
+            return;
+        }
+        var cardX = x + CardInset;
+        var cardW = Math.Max(1f, w - CardInset * 2);
+        var top = y + 4f;
+        headRect = new RectangleF(cardX, top, cardW, headH);
+        checkRect = new RectangleF(cardX + CardPadX, top + (headH - 14) / 2f, 14, 14);
+        var bottom = top + headH;
         if (!Collapsed)
         {
-            Body.Layout(g, host, x, bottom, w);
-            bottom = Body.Rect.Bottom;
+            Body.Layout(g, host, cardX + CardPadX, bottom, Math.Max(1f, cardW - CardPadX * 2));
+            bottom = Body.Rect.Bottom + CardPadY;
         }
-        Rect = new RectangleF(x, y, w, bottom - y + 1);
+        else
+        {
+            bottom += 4f;
+        }
+        cardRect = new RectangleF(cardX, top, cardW, bottom - top);
+        Rect = new RectangleF(x, y, w, bottom - top + 8f);
     }
 
     internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
+        var ac = accent;
+        if (ac is Color card)
+        {
+            ChromeStyle.Box(g, cardRect, 6f, Color.FromArgb(24, card), Color.FromArgb(95, card));
+            var stripeH = Math.Max(0f, cardRect.Height - 14f);
+            if (stripeH > 0f)
+                ChromeStyle.Fill(g, new RectangleF(cardRect.X + 3, cardRect.Y + 7, 3, stripeH), 1.5f, card);
+        }
         var cy = headRect.Y + headRect.Height / 2f;
         float titleX;
         if (hasCheck)
         {
-            ThreeDPmControl.PaintCheck(g, checkRect, checkedState);
-            titleX = headRect.X + 10 + 14 + 6;
+            ThreeDPmControl.PaintCheck(g, checkRect, checkedState, accent);
+            titleX = checkRect.Right + 6;
         }
         else
         {
-            titleX = headRect.X + 10;
+            titleX = headRect.X + (accent != null ? CardPadX : 10);
         }
-        var right = headRect.Right - 10;
+        var right = headRect.Right - (accent != null ? CardPadX : 10);
         if (icon != null)
         {
-            ChromeStyle.Icon(g, ThreeDIcon(icon), new RectangleF(titleX, cy - 8, 16, 16), ThreeDTheme.Color("--text-2"));
+            ChromeStyle.Icon(g, ThreeDIcon(icon), new RectangleF(titleX, cy - 8, 16, 16),
+                accent is Color ic ? ic : ThreeDTheme.Color("--text-2"));
             titleX += 16 + 6;
         }
         var chev = new RectangleF(right - 14, cy - 7, 14, 14);
-        ChromeStyle.Text(g, title, ChromeStyle.Ui(12, bold: true), ThreeDTheme.Color("--text"),
+        ChromeStyle.Text(g, title, ChromeStyle.Ui(12, bold: true),
+            accent is Color tc ? tc : ThreeDTheme.Color("--text"),
             new RectangleF(titleX, headRect.Y, Math.Max(0, chev.X - 6 - titleX), headRect.Height));
-        ThreeDPmControl.PaintChevron(g, chev, Collapsed);
+        ThreeDPmControl.PaintChevron(g, chev, Collapsed, accent is Color cc ? cc : null);
         if (!Collapsed) Body.Paint(g, host);
-        using var pen = new Pen(ThreeDTheme.Color("--border"));
-        g.DrawLine(pen, Rect.X, Rect.Bottom - 0.5f, Rect.Right, Rect.Bottom - 0.5f);
+        if (accent == null)
+        {
+            using var pen = new Pen(ThreeDTheme.Color("--border"));
+            g.DrawLine(pen, Rect.X, Rect.Bottom - 0.5f, Rect.Right, Rect.Bottom - 0.5f);
+        }
     }
 
     internal override PmHit? Hit(PointF p)
@@ -1393,6 +1587,7 @@ internal sealed class ThreeDPmControl : Control
     private string pressKey = "";
     private bool leftDown;
     private bool mounting;
+    private PmSliderNode? dragSlider;
 
     public Action<bool>? OnOkCancel;
 
@@ -1434,6 +1629,14 @@ internal sealed class ThreeDPmControl : Control
 
     internal void Unmount()
     {
+        var slider = dragSlider;
+        dragSlider = null;
+        if (slider != null)
+        {
+            leftDown = false;
+            pressKey = "";
+            slider.EndDrag();
+        }
         foreach (var n in numbers) n.Retire();
         foreach (var n in numbers)
         {
@@ -1606,10 +1809,11 @@ internal sealed class ThreeDPmControl : Control
             var w = Math.Max(8, (int)Math.Round((n.InputWidthCss - 2 * PmNumberNode.InputPadCss) * s));
             var rowH = (int)Math.Round(PmNumberNode.RowH * s);
             if (!Equals(n.Input.Font, font)) n.Input.Font = font;
+            var inputH = n.Input.PreferredAutoHeight;
             var yCss = bodyTop + n.Rect.Y + n.RowOffset - scrollY;
-            var y = (int)Math.Round(yCss * s) + Math.Max(0, rowH - n.Input.Height) / 2;
-            var bounds = new Rectangle(x, y, w, n.Input.Height);
-            if (n.Input.Bounds != bounds) n.Input.SetBounds(x, y, w, n.Input.Height);
+            var y = (int)Math.Round(yCss * s) + Math.Max(0, rowH - inputH) / 2;
+            var bounds = new Rectangle(x, y, w, inputH);
+            if (n.Input.Bounds != bounds) n.Input.SetBounds(x, y, w, inputH);
             if (!n.Input.Visible) n.Input.Visible = true;
             var back = ThreeDTheme.Color(n.Invalid ? "--danger-weak" : "--panel");
             if (n.Input.BackColor.ToArgb() != back.ToArgb()) n.Input.BackColor = back;
@@ -1831,10 +2035,19 @@ internal sealed class ThreeDPmControl : Control
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left || panel == null) return;
         if (!Focused) Focus();
-        var hit = HitAtCss(CssPoint(e.Location));
+        var css = CssPoint(e.Location);
+        var hit = HitAtCss(css);
         leftDown = true;
         Capture = true;
         pressKey = hit?.Key ?? "";
+        if (hit != null && hit.Value.Kind == PmHitKind.Slider && hit.Value.Node is PmSliderNode slider)
+        {
+            selFocus = null;
+            dragSlider = slider;
+            slider.BeginDrag(ContentPoint(css));
+            Invalidate();
+            return;
+        }
         if (hit == null || (hit.Value.Kind != PmHitKind.SelBox && hit.Value.Kind != PmHitKind.SelRemove))
             selFocus = null;
         Invalidate();
@@ -1845,7 +2058,17 @@ internal sealed class ThreeDPmControl : Control
         base.OnMouseUp(e);
         if (e.Button != MouseButtons.Left || !leftDown) return;
         leftDown = false;
+        var slider = dragSlider;
+        dragSlider = null;
         Capture = false;
+        if (slider != null)
+        {
+            pressKey = "";
+            hoverKey = "";
+            slider.EndDrag();
+            Invalidate();
+            return;
+        }
         var now = HitAtCss(CssPoint(e.Location));
         if (now != null && pressKey.Length > 0 && now.Value.Key == pressKey) Execute(now.Value);
         pressKey = "";
@@ -1859,6 +2082,9 @@ internal sealed class ThreeDPmControl : Control
         {
             leftDown = false;
             pressKey = "";
+            var slider = dragSlider;
+            dragSlider = null;
+            slider?.EndDrag();
             Invalidate();
         }
     }
@@ -1869,6 +2095,12 @@ internal sealed class ThreeDPmControl : Control
         if (panel == null) return;
         var css = CssPoint(e.Location);
         var cp = ContentPoint(css);
+        if (leftDown && dragSlider != null)
+        {
+            if (Cursor != Cursors.Hand) Cursor = Cursors.Hand;
+            dragSlider.DragTo(cp);
+            return;
+        }
         var hit = HitAtCss(css);
         var key = "";
         if (hit != null)
@@ -1876,7 +2108,9 @@ internal sealed class ThreeDPmControl : Control
             if (hit.Value.Kind == PmHitKind.NumberInput) key = "";
             else key = hit.Value.Node?.HoverAt(cp) ?? hit.Value.Key;
         }
-        var wantCursor = hit?.Node is PmSelBoxNode sb && sb.ListRect.Contains(cp) ? Cursors.IBeam : Cursors.Default;
+        var wantCursor = hit?.Node is PmSelBoxNode sb && sb.ListRect.Contains(cp) ? Cursors.IBeam
+            : hit?.Kind == PmHitKind.Slider ? Cursors.Hand
+            : Cursors.Default;
         if (Cursor != wantCursor) Cursor = wantCursor;
         TipSpec? tip = null;
         if (hit != null)
@@ -2069,26 +2303,27 @@ internal sealed class ThreeDPmControl : Control
             StringAlignment.Near, wrap: true, ellipsis: false);
     }
 
-    internal static void PaintCheck(UiGraphics g, RectangleF box, bool on)
+    internal static void PaintCheck(UiGraphics g, RectangleF box, bool on, Color? accent = null)
     {
         if (on)
         {
-            var accent = ThreeDTheme.Color("--accent");
-            ChromeStyle.Box(g, box, 3, accent, accent);
+            var c = accent ?? ThreeDTheme.Color("--accent");
+            ChromeStyle.Box(g, box, 3, c, c);
             ChromeStyle.Icon(g, ThreeDIcon("check"), RectangleF.Inflate(box, -2.5f, -2.5f), ThreeDTheme.Color("--accent-text"));
         }
         else
         {
-            ChromeStyle.Box(g, box, 3, ThreeDTheme.Color("--panel"), ThreeDTheme.Color("--border-strong"));
+            var border = accent is Color uc ? Color.FromArgb(170, uc) : ThreeDTheme.Color("--border-strong");
+            ChromeStyle.Box(g, box, 3, ThreeDTheme.Color("--panel"), border);
         }
     }
 
-    internal static void PaintChevron(UiGraphics g, RectangleF box, bool collapsed)
+    internal static void PaintChevron(UiGraphics g, RectangleF box, bool collapsed, Color? color = null)
     {
-        var color = ThreeDTheme.Color("--text-3");
+        var c = color ?? ThreeDTheme.Color("--text-3");
         if (!collapsed)
         {
-            ChromeStyle.Icon(g, ThreeDIcon("chevronDown"), box, color);
+            ChromeStyle.Icon(g, ThreeDIcon("chevronDown"), box, c);
             return;
         }
         var state = g.Save();
@@ -2096,7 +2331,7 @@ internal sealed class ThreeDPmControl : Control
         var cy = box.Y + box.Height / 2f;
         g.TranslateTransform(cx, cy);
         g.RotateTransform(-90);
-        ChromeStyle.Icon(g, ThreeDIcon("chevronDown"), new RectangleF(-box.Width / 2f, -box.Height / 2f, box.Width, box.Height), color);
+        ChromeStyle.Icon(g, ThreeDIcon("chevronDown"), new RectangleF(-box.Width / 2f, -box.Height / 2f, box.Width, box.Height), c);
         g.Restore(state);
     }
 

@@ -230,9 +230,9 @@ internal sealed class MeasurePanel : PropertyPanel
                 it.Kind == SelKinds.Face ? MeasureTarget.Face(it.Index)
                 : it.Kind == SelKinds.Edge ? MeasureTarget.Edge(it.Index)
                 : it.Kind == SelKinds.Vertex ? MeasureTarget.Vertex(it.P)
-                : it.Kind == SelKinds.SectionFace ? MeasureTarget.SectionFace(it.Index)
-                : it.Kind == SelKinds.SectionEdge ? MeasureTarget.SectionEdge(it.Index)
-                : it.Kind == SelKinds.SectionVertex ? MeasureTarget.SectionVertex(it.Index, app.SectionVertexOf(it)?.P ?? it.P)
+                : it.Kind == SelKinds.SectionFace ? MeasureTarget.SectionFace(it.Index, it.SectionKey)
+                : it.Kind == SelKinds.SectionEdge ? MeasureTarget.SectionEdge(it.Index, it.SectionKey)
+                : it.Kind == SelKinds.SectionVertex ? MeasureTarget.SectionVertex(it.Index, app.SectionVertexOf(it)?.P ?? it.P, it.SectionKey)
                 : null;
             var ta = target(a);
             var tb = target(b);
@@ -592,60 +592,76 @@ internal sealed class ScalePanel : PropertyPanel
 
 internal sealed class SectionPanel : PropertyPanel
 {
-    private sealed record CustomPlane(Vec3 Normal, double Offset, string Label);
+    private sealed class PlaneState
+    {
+        public int Axis;
+        public string Label = "";
+        public Vec3 BaseNormal;
+        public bool Enabled;
+        public double Offset;
+        public bool Flip;
+        public double Step;
+        public bool StepUserSet;
+    }
 
     private ThreeDWorkspace app;
     internal override void Rebind(ThreeDWorkspace workspace) => app = workspace;
-    private Vec3 _normal = new(0, 0, 1);
-    private double _offset;
-    private bool _flip;
-    private string _basePlane = "front";
-    private CustomPlane? _custom;
+    private readonly PlaneState[] _planes =
+    {
+        new() { Axis = 2, Label = "XY Plane", BaseNormal = new Vec3(0, 0, 1) },
+        new() { Axis = 1, Label = "XZ Plane", BaseNormal = new Vec3(0, 1, 0) },
+        new() { Axis = 0, Label = "YZ Plane", BaseNormal = new Vec3(1, 0, 0) },
+    };
 
     public SectionPanel(ThreeDWorkspace app)
     {
         this.app = app;
         Icon = "sectionView";
         Confirm = false;
-        if (app.Renderer.Section is SectionPlane cur)
+        var b = app.BBox;
+        foreach (var state in _planes)
+            state.Offset = b != null ? MidOffset(b, state.Axis) : 0;
+        var active = app.Renderer.Sections;
+        var restored = false;
+        foreach (var plane in active)
         {
-            _custom = new CustomPlane(cur.Normal, cur.Offset, Loc.T("Current"));
+            var len = Vec.Len(plane.Normal);
+            if (!(len > 1e-12) || !double.IsFinite(len)) continue;
+            var n = Vec.Scale(plane.Normal, 1 / len);
+            var off = plane.Offset / len;
+            var axis = SectionPalette.AxisOf(n);
+            var state = StateFor(axis);
+            if (state.Enabled) continue;
+            var s = Vec.Dot(n, state.BaseNormal) >= 0 ? 1 : -1;
+            state.Enabled = true;
+            state.Offset = s * off;
+            state.Flip = s < 0;
+            restored = true;
         }
-        else
+        if (!restored)
         {
             var rf = app.SelectedPlaneRef();
             var fr = rf != null ? app.FrameOfPlane(rf) : null;
-            if (fr is Frame f) _custom = new CustomPlane(f.N, Vec.Dot(f.O, f.N), Loc.T("Selected"));
-            else if (app.BBox is BBox b) _offset = MidOffset(b, 2);
-        }
-        if (_custom != null)
-        {
-            _normal = _custom.Normal;
-            _offset = _custom.Offset;
-            // A plane parallel to a base plane is that base plane at an offset.
-            string? match = null;
-            foreach (var bp in new[] { BasePlane.front, BasePlane.top, BasePlane.right })
+            if (fr is Frame f)
             {
-                var n = Planes.BASE_FRAMES[bp].N;
-                if (Math.Abs(n.X - _custom.Normal.X) < 1e-9 && Math.Abs(n.Y - _custom.Normal.Y) < 1e-9 && Math.Abs(n.Z - _custom.Normal.Z) < 1e-9)
+                var len = Vec.Len(f.N);
+                if (len > 1e-12 && double.IsFinite(len))
                 {
-                    match = bp.ToString();
-                    break;
+                    var n = Vec.Scale(f.N, 1 / len);
+                    var state = StateFor(SectionPalette.AxisOf(n));
+                    var s = Vec.Dot(n, state.BaseNormal) >= 0 ? 1 : -1;
+                    state.Enabled = true;
+                    state.Offset = s * Vec.Dot(n, f.O);
+                    state.Flip = s < 0;
                 }
             }
-            if (match != null)
-            {
-                _basePlane = match;
-                _custom = null;
-            }
-            else
-            {
-                _basePlane = "custom";
-            }
+            if (!_planes.Any(p => p.Enabled)) StateFor(2).Enabled = true;
         }
     }
 
     public override string Title => "Section View";
+
+    private PlaneState StateFor(int axis) => _planes.First(p => p.Axis == axis);
 
     private static double At(Vec3 v, int i) => i == 0 ? v.X : i == 1 ? v.Y : v.Z;
 
@@ -657,60 +673,121 @@ internal sealed class SectionPanel : PropertyPanel
         return Math.Abs(mid) <= Math.Max(1e-6, (hi - lo) * 1e-6) ? 0 : mid;
     }
 
+    private double DefaultStep(int axis, UnitContext ctx)
+    {
+        var fallback = Units.UNIT_SYSTEMS[ctx.Units].Scale;
+        if (app.BBox is not BBox b) return fallback;
+        var extent = At(b.Max, axis) - At(b.Min, axis);
+        if (!(extent > 0) || !double.IsFinite(extent)) return fallback;
+        return Math.Max(extent * 0.01, 1e-6);
+    }
+
+    private (double Min, double Max) SliderRange(PlaneState state)
+    {
+        double lo, hi;
+        var n = state.BaseNormal;
+        if (app.BBox is BBox b)
+        {
+            var cx = (b.Min.X + b.Max.X) / 2;
+            var cy = (b.Min.Y + b.Max.Y) / 2;
+            var cz = (b.Min.Z + b.Max.Z) / 2;
+            var c = Vec.Dot(new Vec3(cx, cy, cz), n);
+            var half = Math.Abs(n.X) * (b.Max.X - b.Min.X) / 2
+                + Math.Abs(n.Y) * (b.Max.Y - b.Min.Y) / 2
+                + Math.Abs(n.Z) * (b.Max.Z - b.Min.Z) / 2;
+            lo = c - half;
+            hi = c + half;
+            var pad = Math.Max(Math.Max(0.5, (hi - lo) * 0.02), Vec.Dist(b.Min, b.Max) * 0.01);
+            lo -= pad;
+            hi += pad;
+        }
+        else
+        {
+            lo = state.Offset - 50;
+            hi = state.Offset + 50;
+        }
+        if (hi - lo < 1e-6)
+        {
+            var mid = (lo + hi) / 2;
+            lo = mid - 0.5;
+            hi = mid + 0.5;
+        }
+        lo = Math.Min(lo, state.Offset);
+        hi = Math.Max(hi, state.Offset);
+        if (hi - lo < 1e-6) hi = lo + 1;
+        return (lo, hi);
+    }
+
+    private List<SectionPlane> ActivePlanes()
+    {
+        var list = new List<SectionPlane>(3);
+        foreach (var state in _planes)
+        {
+            if (!state.Enabled) continue;
+            var n = state.Flip ? -state.BaseNormal : state.BaseNormal;
+            var off = state.Flip ? -state.Offset : state.Offset;
+            list.Add(new SectionPlane(n, off));
+        }
+        return list;
+    }
+
     private void Apply()
     {
-        var n = _flip ? -_normal : _normal;
-        app.Renderer.Section = new SectionPlane(n, _flip ? -_offset : _offset);
+        app.Renderer.SetSections(ActivePlanes());
         app.SyncSectionState();
     }
 
+    private void Preview() => app.PreviewSections(ActivePlanes());
+
     public override List<PmNode> Render()
     {
-        // Mount after the previous panel cancels, so its cleanup cannot clear this plane.
-        Apply();
+        // Mount after the previous panel cancels, so its cleanup cannot clear these planes.
         var ctx = app.UnitCtx();
-        var offsetField = new PmNumberNode("Offset", "ruler", _offset, "length", ctx, null, null,
-            v => { _offset = v; Apply(); });
-        var custom = _custom;
-        var opts = new List<(string Value, string Label, string? Icon)>
+        foreach (var state in _planes)
+            if (!state.StepUserSet)
+                state.Step = DefaultStep(state.Axis, ctx);
+        Apply();
+        var roots = new List<PmNode>();
+        foreach (var state in _planes)
         {
-            ("front", Loc.IsZh ? "前视" : "Front", null),
-            ("top", Loc.IsZh ? "上视" : "Top", null),
-            ("right", Loc.IsZh ? "右视" : "Right", null),
-        };
-        if (custom != null) opts.Add(("custom", custom.Label, null));
-        var plane = new PmSegNode("Section plane", _basePlane, opts, v =>
-        {
-            _basePlane = v;
-            if (v == "custom")
-            {
-                if (_custom != null)
+            var s = state;
+            var accent = ThreeDTheme.Color(SectionPalette.TokenOf(s.Axis));
+            var (min, max) = SliderRange(s);
+            PmSliderNode? offsetSlider = null;
+            var offsetField = new PmNumberNode("Offset", null, s.Offset, "length", ctx, null, null,
+                v =>
                 {
-                    _normal = _custom.Normal;
-                    _offset = _custom.Offset;
-                }
-                Apply();
-                app.RefreshPanel();
-                return;
-            }
-            var bp = v == "front" ? BasePlane.front : v == "top" ? BasePlane.top : BasePlane.right;
-            _normal = Planes.BASE_FRAMES[bp].N;
-            var b = app.BBox;
-            var axis = v == "front" ? 2 : v == "top" ? 1 : 0;
-            _offset = b != null ? MidOffset(b, axis) : 0;
-            Apply();
-            app.RefreshPanel();
-        });
-        return new List<PmNode>
-        {
-            PanelKit.Sec("Section Plane", new PmNode?[]
+                    s.Offset = v;
+                    offsetSlider?.SyncValue(v);
+                    Apply();
+                }, accent)
+            { Grow = true };
+            var stepField = new PmNumberNode("Step", null, s.Step, "length", ctx, 1e-6, null,
+                v =>
+                {
+                    s.Step = v;
+                    s.StepUserSet = true;
+                    offsetSlider?.SetStep(v);
+                }, accent)
+            { Grow = true };
+            offsetSlider = new PmSliderNode(min, max, s.Step, s.Offset,
+                v =>
+                {
+                    s.Offset = v;
+                    offsetField.SetValue(v);
+                    Preview();
+                },
+                () => Apply(),
+                "Drag to move the section plane", accent);
+            roots.Add(PanelKit.Sec(s.Label, new PmNode?[]
             {
-                plane,
-                offsetField,
-                PanelKit.Check("Flip side", _flip, v => { _flip = v; Apply(); }),
-                new PmParaNode("Starts from the selected plane or face; choose a base plane and offset here. The section stays active while you use other commands; run Section View again to turn it off."),
-            }),
-        };
+                new PmRow(offsetField, stepField),
+                offsetSlider,
+                PanelKit.Check("Flip side", s.Flip, v => { s.Flip = v; Apply(); }, accent),
+            }, collapsed: !s.Enabled, hasCheck: true, isChecked: s.Enabled, onCheck: v => { s.Enabled = v; Apply(); }, accent: accent));
+        }
+        roots.Add(new PmParaNode("Check one or more planes to cut the part. Each plane has its own offset, step and slider. Step is the distance per slider step; it defaults to 1% of the part size along that plane and can be changed."));
+        return roots;
     }
 
     public override bool Ok() => true;

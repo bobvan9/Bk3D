@@ -62,8 +62,9 @@ public sealed partial class Renderer
         Theme = src.Theme;
         DisplayStyle = src.DisplayStyle;
         ModelColor = src.ModelColor;
-        Section = src.Section;
+        _sections = src._sections;
         _sectionCap = src._sectionCap;
+        _sectionCaps = src._sectionCaps;
         ShowEdges = src.ShowEdges;
         PreviewCut = src.PreviewCut;
         Dpr = src.Dpr;

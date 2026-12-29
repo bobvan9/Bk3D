@@ -48,7 +48,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         public bool HasCamera;
         public List<CameraState> History = new();
         public string DisplayStyle = DisplayStyles.ShadedEdges;
-        public SectionPlane? Section;
+        public SectionPlane[] Sections = Array.Empty<SectionPlane>();
         public string? TreeSelectedId;
         public bool TreeSelectionMuted;
         public bool ShowStart;
@@ -180,7 +180,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         w.HasCamera = true;
         w.History = _viewport.SaveHistory();
         w.DisplayStyle = _viewport.Renderer.DisplayStyle;
-        w.Section = _viewport.Renderer.Section;
+        w.Sections = _viewport.Renderer.Sections.ToArray();
         w.ShowStart = _start.Visible;
         if (w.Assembly != null && _tree != null)
         {
@@ -205,7 +205,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         _viewport.SetSession(w.Session);
         var r = _viewport.Renderer;
         r.DisplayStyle = w.DisplayStyle;
-        r.Section = w.Section;
+        r.SetSections(w.Sections);
         PruneSectionSelection();
         if (w.HasCamera)
         {
@@ -433,7 +433,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         w.Camera = null!;
         w.HasCamera = false;
         w.History.Clear();
-        w.Section = null;
+        w.Sections = Array.Empty<SectionPlane>();
         w.Panel = null;
         w.QueuedSave = null;
         w.Stale = false;
@@ -674,7 +674,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
                 _idleTabs.Track(fresh);
                 _viewport.SetSession(fresh.Session);
                 _viewport.Renderer.DisplayStyle = fresh.DisplayStyle;
-                _viewport.Renderer.Section = fresh.Section;
+                _viewport.Renderer.SetSections(fresh.Sections);
                 NewDocument("Part1");
                 _statusTimer.Stop();
                 _statusText = DefaultStatus();

@@ -95,7 +95,12 @@ public sealed class RenderTheme
     public double[] Hover { get; set; } = { 0.949, 0.616, 0.220 };
     public double[] Preview { get; set; } = { 0.949, 0.788, 0.298 };
     public double[] PreviewCut { get; set; } = { 0.910, 0.416, 0.361 };
-    public double[] Cap { get; set; } = { 0.851, 0.486, 0.416 };
+    /// <summary>Cut face colour of a section plane whose normal is dominated by X (YZ plane).</summary>
+    public double[] CapX { get; set; } = { 192 / 255.0, 48 / 255.0, 31 / 255.0 };
+    /// <summary>Cut face colour of a section plane whose normal is dominated by Y (XZ plane).</summary>
+    public double[] CapY { get; set; } = { 27 / 255.0, 116 / 255.0, 51 / 255.0 };
+    /// <summary>Cut face colour of a section plane whose normal is dominated by Z (XY plane).</summary>
+    public double[] CapZ { get; set; } = { 42 / 255.0, 91 / 255.0, 208 / 255.0 };
 }
 
 public sealed partial class Renderer
@@ -116,20 +121,85 @@ public sealed partial class Renderer
     public Camera Camera { get; private set; } = new();
     public string DisplayStyle { get; set; } = DisplayStyles.ShadedEdges;
     public double[]? ModelColor;
-    public SectionPlane? Section;
+    private SectionPlane[] _sections = Array.Empty<SectionPlane>();
+    public SectionPlane? Section
+    {
+        get => _sections.Length > 0 ? _sections[0] : null;
+        set => SetSections(value == null ? null : new[] { value });
+    }
+    public IReadOnlyList<SectionPlane> Sections => _sections;
+    public bool HasSection => _sections.Length > 0;
+
+    public void SetSections(IEnumerable<SectionPlane>? planes)
+    {
+        var next = new List<SectionPlane>(3);
+        if (planes != null)
+        {
+            foreach (var p in planes)
+            {
+                if (p == null || next.Count >= 3) continue;
+                var len = Vec.Len(p.Normal);
+                if (!(len > 1e-12) || !double.IsFinite(len) || !double.IsFinite(p.Offset)) continue;
+                var n = new Vec3(p.Normal.X / len, p.Normal.Y / len, p.Normal.Z / len);
+                next.Add(new SectionPlane(n, p.Offset / len));
+            }
+        }
+        lock (_gate)
+        {
+            _sections = next.Count == 0 ? Array.Empty<SectionPlane>() : next.ToArray();
+            _cut = null;
+            RequestRender();
+        }
+    }
+
+    public void ClearSections() => SetSections(null);
     /// <summary>
-    /// World-space triangles of the active section's cut face, 9 floats per triangle. Supplied by the
-    /// host from its exact section geometry; when null or short the renderer falls back to the parity
-    /// count over the mesh, which is the only option for mesh-only bodies and previews.
+    /// World-space triangles of the active sections' cut faces, 9 floats per triangle, with no
+    /// per-plane grouping (every triangle uses the first active plane's colour). Supplied by the
+    /// host from its exact section geometry; when null and <see cref="SectionCaps"/> is empty the
+    /// renderer falls back to the parity count over the mesh, which is the only option for
+    /// mesh-only bodies and previews.
     /// </summary>
     private float[]? _sectionCap;
+    private SectionCapGroup[] _sectionCaps = Array.Empty<SectionCapGroup>();
 
     public float[]? SectionCap
     {
         get { lock (_gate) return _sectionCap; }
         set
         {
-            lock (_gate) _sectionCap = value is { Length: >= 9 } ? value : null;
+            lock (_gate)
+            {
+                _sectionCap = value is { Length: >= 9 } ? value : null;
+                _sectionCaps = Array.Empty<SectionCapGroup>();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Exact cut faces grouped by plane, so each active plane draws in its palette colour. Setting
+    /// this replaces <see cref="SectionCap"/>; at most three groups are kept.
+    /// </summary>
+    public IReadOnlyList<SectionCapGroup> SectionCaps
+    {
+        get { lock (_gate) return _sectionCaps; }
+        set
+        {
+            var groups = new List<SectionCapGroup>(3);
+            if (value != null)
+            {
+                foreach (var g in value)
+                {
+                    if (g?.Triangles is not { Length: >= 9 }) continue;
+                    if (groups.Count >= 3) break;
+                    groups.Add(g);
+                }
+            }
+            lock (_gate)
+            {
+                _sectionCaps = groups.Count == 0 ? Array.Empty<SectionCapGroup>() : groups.ToArray();
+                _sectionCap = null;
+            }
         }
     }
 
@@ -501,9 +571,37 @@ public sealed partial class Renderer
 
     private double[]? ClipVec()
     {
-        if (Section == null) return null;
-        var n = Section.Normal;
-        return new[] { n.X, n.Y, n.Z, -Section.Offset };
+        var sections = _sections;
+        if (sections.Length == 0) return null;
+        var clip = new double[sections.Length * 4];
+        for (var i = 0; i < sections.Length; i++)
+        {
+            var n = sections[i].Normal;
+            var o = i * 4;
+            clip[o] = n.X;
+            clip[o + 1] = n.Y;
+            clip[o + 2] = n.Z;
+            clip[o + 3] = -sections[i].Offset;
+        }
+        return clip;
+    }
+
+    private static bool Clipped(double[]? clip, double x, double y, double z)
+    {
+        if (clip == null) return false;
+        for (var i = 0; i + 3 < clip.Length; i += 4)
+            if (x * clip[i] + y * clip[i + 1] + z * clip[i + 2] + clip[i + 3] > 0) return true;
+        return false;
+    }
+
+    private static bool ClippedExcept(double[] clip, int skipPlane, double x, double y, double z)
+    {
+        for (var i = 0; i + 3 < clip.Length; i += 4)
+        {
+            if (i / 4 == skipPlane) continue;
+            if (x * clip[i] + y * clip[i + 1] + z * clip[i + 2] + clip[i + 3] > 0) return true;
+        }
+        return false;
     }
 
     // ---- draw ----
@@ -616,7 +714,6 @@ public sealed partial class Renderer
         // Shading and blending run in linear light; theme colours arrive in sRGB.
         var bg = Srgb.ToLinear(Theme.Background);
         var modelCol = Srgb.ToLinear(ModelColor ?? Theme.Model);
-        var capCol = Srgb.ToLinear(Theme.Cap);
         var wireCol = Srgb.ToLinear(Theme.Wire);
         var edgeCol = Srgb.ToLinear(Theme.Edge);
         var hiddenCol = Srgb.ToLinear(Theme.HiddenEdge);
@@ -663,7 +760,7 @@ public sealed partial class Renderer
                 // frames). When the GPU already drew the exact cap into its target, neither pass
                 // should run again.
                 if (clip != null && !(_facesOnGpu && _capOnGpu))
-                    DrawCap(t, body, showBody ? "model" : "preview", vp, clip, flat ? bg : capCol);
+                    DrawCap(t, body, showBody ? "model" : "preview", vp, clip, flat ? bg : null);
             }
             else if (style == DisplayStyles.Wireframe && showBody && FaceStateAny())
             {
@@ -902,77 +999,142 @@ public sealed partial class Renderer
         public float[]? Positions;
     }
 
-    /// <summary>Segments where the section plane cuts a mesh, cached until the plane or mesh changes.</summary>
+    /// <summary>Segments where the section planes cut a mesh, clipped to the other active planes and cached until the planes or mesh change.</summary>
     private float[]? SectionOutline(MeshData? m)
     {
-        var sec = Section;
-        var key = sec != null ? $"{sec.Normal.X},{sec.Normal.Y},{sec.Normal.Z},{sec.Offset}" : "";
+        var sections = _sections;
+        var key = sections.Length == 0 ? "" : string.Join("|", sections.Select(s =>
+            $"{s.Normal.X:R},{s.Normal.Y:R},{s.Normal.Z:R},{s.Offset:R}"));
         if (_cut != null && ReferenceEquals(_cut.Mesh, m) && _cut.Key == key) return _cut.Positions;
         _cut = null;
-        if (m == null || sec == null) return null;
+        if (m == null || sections.Length == 0) return null;
         var P = m.Positions;
         var I = m.Indices;
-        double nx = sec.Normal.X, ny = sec.Normal.Y, nz = sec.Normal.Z;
-        var d = new float[P.Length / 3];
-        for (var i = 0; i < d.Length; i++)
-            d[i] = (float)(P[i * 3] * nx + P[i * 3 + 1] * ny + P[i * 3 + 2] * nz - sec.Offset);
         var output = new List<float>();
-        for (var t = 0; t + 2 < I.Length; t += 3)
+        var a = new Vec3(0, 0, 0);
+        var b = new Vec3(0, 0, 0);
+        for (var pi = 0; pi < sections.Length; pi++)
         {
-            var found = 0;
-            for (var e = 0; e < 3; e++)
+            var sec = sections[pi];
+            double nx = sec.Normal.X, ny = sec.Normal.Y, nz = sec.Normal.Z;
+            var d = new float[P.Length / 3];
+            for (var i = 0; i < d.Length; i++)
+                d[i] = (float)(P[i * 3] * nx + P[i * 3 + 1] * ny + P[i * 3 + 2] * nz - sec.Offset);
+            for (var t = 0; t + 2 < I.Length; t += 3)
             {
-                var u = I[t + e];
-                var v = I[t + (e + 1) % 3];
-                if ((d[u] > 0) == (d[v] > 0)) continue;
-                var k = d[u] / (d[u] - d[v]);
-                for (var j = 0; j < 3; j++) output.Add(P[u * 3 + j] + k * (P[v * 3 + j] - P[u * 3 + j]));
-                found++;
+                var points = new List<Vec3>(4);
+                for (var e = 0; e < 3; e++)
+                {
+                    var u = I[t + e];
+                    var v = I[t + (e + 1) % 3];
+                    if ((d[u] > 0) == (d[v] > 0)) continue;
+                    var k = d[u] / (d[u] - d[v]);
+                    points.Add(new Vec3(
+                        P[u * 3] + k * (P[v * 3] - P[u * 3]),
+                        P[u * 3 + 1] + k * (P[v * 3 + 1] - P[u * 3 + 1]),
+                        P[u * 3 + 2] + k * (P[v * 3 + 2] - P[u * 3 + 2])));
+                }
+                if (points.Count < 2) continue;
+                a = points[0];
+                b = points[1];
+                if (!ClipSegmentExcept(sections, pi, ref a, ref b)) continue;
+                output.Add((float)a.X); output.Add((float)a.Y); output.Add((float)a.Z);
+                output.Add((float)b.X); output.Add((float)b.Y); output.Add((float)b.Z);
             }
-            if (found == 1) output.RemoveRange(output.Count - 3, 3);
         }
         var positions = output.Count > 0 ? output.ToArray() : null;
         _cut = new SectionCut { Mesh = m, Key = key, Positions = positions };
         return positions;
     }
 
+    private static bool ClipSegmentExcept(SectionPlane[] sections, int skipPlane, ref Vec3 a, ref Vec3 b)
+    {
+        for (var qi = 0; qi < sections.Length; qi++)
+        {
+            if (qi == skipPlane) continue;
+            var q = sections[qi];
+            var da = Vec.Dot(q.Normal, a) - q.Offset;
+            var db = Vec.Dot(q.Normal, b) - q.Offset;
+            const double eps = 1e-7;
+            var ina = da <= eps;
+            var inb = db <= eps;
+            if (!ina && !inb) return false;
+            if (ina && inb) continue;
+            var den = da - db;
+            if (Math.Abs(den) < 1e-15) return false;
+            var t = da / den;
+            var hit = Vec.Lerp(a, b, t);
+            if (!ina) a = hit;
+            else b = hit;
+        }
+        return true;
+    }
+
     // ---- section caps ----
 
-    private void DrawCap(Target t, MeshData m, string box, Mat4 vp, double[] clip, double[] color)
+    private double[] CapColor(SectionPlane plane) => Srgb.ToLinear(SectionPalette.ColorOf(Theme, plane));
+
+    private void DrawCap(Target t, MeshData m, string box, Mat4 vp, double[] clip, double[]? colorOverride)
     {
-        if (ReferenceEquals(m, _modelMesh) && _sectionCap is { Length: >= 9 } cap)
+        if (ReferenceEquals(m, _modelMesh))
         {
-            DrawCapTriangles(t, cap, vp, color);
-            return;
+            if (_sectionCaps.Length > 0)
+            {
+                foreach (var group in _sectionCaps)
+                    DrawCapTriangles(t, group.Triangles, vp, colorOverride ?? CapColor(group.Plane));
+                return;
+            }
+            if (_sectionCap is { Length: >= 9 } cap)
+            {
+                var color = colorOverride ?? (_sections.Length > 0 ? CapColor(_sections[0]) : Srgb.ToLinear(Theme.CapZ));
+                DrawCapTriangles(t, cap, vp, color);
+                return;
+            }
         }
         var bounds = BoundsOf(new[] { box });
         if (bounds == null) return;
-        // Parity of the remaining surfaces behind each pixel's point on the plane: odd inside.
+        // Parity of the remaining surfaces behind each pixel's point on the planes: odd inside.
         ParityPass(t, m, vp, clip);
-        // A square on the plane, around the mesh, drawn where the parity is odd.
-        var n = new Vec3(clip[0], clip[1], clip[2]);
-        var c = bounds.Center;
-        var center = Vec.Sub(c, Vec.Scale(n, Vec.Dot(n, c) + clip[3]));
-        var r = bounds.Radius * 1.5 + 1;
-        var a = Vec.Perpendicular(n);
-        var U = Vec.Scale(a, r);
-        var V = Vec.Scale(Vec.Cross(n, a), r);
-        var corners = new[]
-        {
-            Mul(vp, Vec.Add(center, Vec.Add(Vec.Scale(U, -1), Vec.Scale(V, -1)))),
-            Mul(vp, Vec.Add(center, Vec.Add(Vec.Scale(U, 1), Vec.Scale(V, -1)))),
-            Mul(vp, Vec.Add(center, Vec.Add(Vec.Scale(U, -1), Vec.Scale(V, 1)))),
-            Mul(vp, Vec.Add(center, Vec.Add(Vec.Scale(U, 1), Vec.Scale(V, 1)))),
-        };
-        bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front) =>
-            StorePixel(t, x, y, color[0], color[1], color[2], 1.0);
-
         _stencilTest = true;
         _stencilRef = 1;
         _stencilMask = 1;
         EnablePolyOffset(FacePolyOffset);
-        RasterTri(t, corners[0], corners[1], corners[2], Frag);
-        RasterTri(t, corners[1], corners[3], corners[2], Frag);
+        var planeCount = clip.Length / 4;
+        for (var p = 0; p < planeCount; p++)
+        {
+            var o = p * 4;
+            // A square on plane p, around the mesh, drawn where the parity is odd and the square is
+            // not cut away by any other active plane.
+            var n = new Vec3(clip[o], clip[o + 1], clip[o + 2]);
+            var c = bounds.Center;
+            var center = Vec.Sub(c, Vec.Scale(n, Vec.Dot(n, c) + clip[o + 3]));
+            var r = bounds.Radius * 1.5 + 1;
+            var a = Vec.Perpendicular(n);
+            var U = Vec.Scale(a, r);
+            var V = Vec.Scale(Vec.Cross(n, a), r);
+            var w0 = Vec.Add(center, Vec.Add(Vec.Scale(U, -1), Vec.Scale(V, -1)));
+            var w1 = Vec.Add(center, Vec.Add(Vec.Scale(U, 1), Vec.Scale(V, -1)));
+            var w2 = Vec.Add(center, Vec.Add(Vec.Scale(U, -1), Vec.Scale(V, 1)));
+            var w3 = Vec.Add(center, Vec.Add(Vec.Scale(U, 1), Vec.Scale(V, 1)));
+            var corners = new[]
+            {
+                Mul(vp, w0), Mul(vp, w1), Mul(vp, w2), Mul(vp, w3),
+            };
+            var planeIndex = p;
+            var color = colorOverride ?? CapColor(_sections[p]);
+            bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
+            {
+                var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
+                var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
+                var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
+                if (ClippedExcept(clip, planeIndex, wx, wy, wz)) return false;
+                return StorePixel(t, x, y, color[0], color[1], color[2], 1.0);
+            }
+            _aV0 = w0; _aV1 = w1; _aV2 = w2;
+            RasterTri(t, corners[0], corners[1], corners[2], Frag);
+            _aV0 = w1; _aV1 = w3; _aV2 = w2;
+            RasterTri(t, corners[1], corners[3], corners[2], Frag);
+        }
         DisablePolyOffset();
         _stencilTest = false;
     }
@@ -1048,7 +1210,7 @@ public sealed partial class Renderer
                     var wx = q0 * w0.X + q1 * w1.X + q2 * w2.X;
                     var wy = q0 * w0.Y + q1 * w1.Y + q2 * w2.Y;
                     var wz = q0 * w0.Z + q1 * w1.Z + q2 * w2.Z;
-                    if (wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) continue;
+                    if (Clipped(clip, wx, wy, wz)) continue;
                     var idx = y * t.W + x;
                     _stencil[idx] ^= 1;
                 }
@@ -1103,7 +1265,7 @@ public sealed partial class Renderer
                 var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
                 var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
                 var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
-                if (wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+                if (Clipped(clip, wx, wy, wz)) return false;
             }
             if (depthOnly) return StorePixel(t, x, y, 0, 0, 0, 1);
             if (flatFill) return StorePixel(t, x, y, fr, fg, fb, fa);
@@ -1235,7 +1397,7 @@ public sealed partial class Renderer
             var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
             var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
             var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
-            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            if (clip != null && Clipped(clip, wx, wy, wz)) return false;
             var nx = p0 * _cV0.X + p1 * _cV1.X + p2 * _cV2.X;
             var ny = p0 * _cV0.Y + p1 * _cV1.Y + p2 * _cV2.Y;
             var nz = p0 * _cV0.Z + p1 * _cV1.Z + p2 * _cV2.Z;
@@ -1326,7 +1488,7 @@ public sealed partial class Renderer
             var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
             var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
             var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
-            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            if (clip != null && Clipped(clip, wx, wy, wz)) return false;
             var dist = p0 * _s0 + p1 * _s1 + p2 * _s2;
             if (dashDev > 0 && dist % (dashDev * 2) > dashDev) return false;
             double r, g, b, a;
@@ -1574,7 +1736,7 @@ public sealed partial class Renderer
             var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
             var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
             var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
-            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            if (clip != null && Clipped(clip, wx, wy, wz)) return false;
             if (mode == 2)
             {
                 // Pick point: id is the instance index.
@@ -2156,7 +2318,7 @@ public sealed partial class Renderer
             var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
             var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
             var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
-            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            if (clip != null && Clipped(clip, wx, wy, wz)) return false;
             var fi = _flatIdx;
             var st = fi < faceState.Length ? faceState[fi] : 0;
             if ((st & STATE_HIDDEN) != 0) return false;
@@ -2204,6 +2366,7 @@ public sealed partial class Renderer
         var back = _cam.Back;
         var ortho = _cam.Ortho;
         var viewDir = new Vec3(-back.X, -back.Y, -back.Z);
+        var planeCount = clip.Length / 4;
 
         bool Frag(int x, int y, float z, double p0, double p1, double p2, bool front)
         {
@@ -2211,7 +2374,7 @@ public sealed partial class Renderer
             var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
             var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
             var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
-            if (wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            if (Clipped(clip, wx, wy, wz)) return false;
             double dx, dy, dz;
             if (ortho) { dx = viewDir.X; dy = viewDir.Y; dz = viewDir.Z; }
             else
@@ -2220,23 +2383,36 @@ public sealed partial class Renderer
                 var dl = Math.Sqrt(dx * dx + dy * dy + dz * dz);
                 if (dl > 0) { dx /= dl; dy /= dl; dz /= dl; }
             }
-            var dn = clip[0] * dx + clip[1] * dy + clip[2] * dz;
-            if (Math.Abs(dn) < 1e-6) return false;
-            var tt = (clip[0] * wx + clip[1] * wy + clip[2] * wz + clip[3]) / dn;
-            var qx = wx - dx * tt;
-            var qy = wy - dy * tt;
-            var qz = wz - dz * tt;
-            var cq = Mul(vp, qx, qy, qz);
-            if (cq.W <= 1e-12) return false;
-            var zw = Math.Clamp(cq.Z / cq.W * 0.5 + 0.5, 0.0, 1.0);
-            var zfrag = Math.Min((double)z, zw);
+            var bestZw = double.PositiveInfinity;
+            var bestEye = double.PositiveInfinity;
+            for (var p = 0; p < planeCount; p++)
+            {
+                var o = p * 4;
+                var nx = clip[o]; var ny = clip[o + 1]; var nz = clip[o + 2]; var d = clip[o + 3];
+                var dn = nx * dx + ny * dy + nz * dz;
+                if (Math.Abs(dn) < 1e-6) continue;
+                var tt = (nx * wx + ny * wy + nz * wz + d) / dn;
+                var qx = wx - dx * tt;
+                var qy = wy - dy * tt;
+                var qz = wz - dz * tt;
+                if (ClippedExcept(clip, p, qx, qy, qz)) continue;
+                var cq = Mul(vp, qx, qy, qz);
+                if (cq.W <= 1e-12) continue;
+                var zw = Math.Clamp(cq.Z / cq.W * 0.5 + 0.5, 0.0, 1.0);
+                if (zw < bestZw)
+                {
+                    bestZw = zw;
+                    bestEye = -(view[2] * qx + view[6] * qy + view[10] * qz + view[14]);
+                }
+            }
+            if (!double.IsFinite(bestZw)) return false;
+            var zfrag = Math.Min((double)z, bestZw);
             _fragZOverrideOn = true;
             _fragZOverride = (float)zfrag;
             if (wantFace && t.EyeDepth != null)
             {
                 var surfEye = -(p0 * _bV0.Z + p1 * _bV1.Z + p2 * _bV2.Z);
-                var planeEye = -(view[2] * qx + view[6] * qy + view[10] * qz + view[14]);
-                t.EyeDepth[y * t.W + x] = (float)Math.Min(surfEye, planeEye);
+                t.EyeDepth[y * t.W + x] = (float)Math.Min(surfEye, bestEye);
             }
             return true;
         }
@@ -2296,7 +2472,7 @@ public sealed partial class Renderer
             var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
             var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
             var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
-            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            if (clip != null && Clipped(clip, wx, wy, wz)) return false;
             var eye = -(view[2] * wx + view[6] * wy + view[10] * wz + view[14]);
             WritePick(t, x, y, (2u << 28) | (uint)_segId, eye);
             return true;
@@ -2352,7 +2528,7 @@ public sealed partial class Renderer
             var wx = p0 * _aV0.X + p1 * _aV1.X + p2 * _aV2.X;
             var wy = p0 * _aV0.Y + p1 * _aV1.Y + p2 * _aV2.Y;
             var wz = p0 * _aV0.Z + p1 * _aV1.Z + p2 * _aV2.Z;
-            if (clip != null && wx * clip[0] + wy * clip[1] + wz * clip[2] + clip[3] > 0) return false;
+            if (clip != null && Clipped(clip, wx, wy, wz)) return false;
             var eye = -(view[2] * wx + view[6] * wy + view[10] * wz + view[14]);
             WritePick(t, x, y, (3u << 28) | (uint)_ptIndex, eye);
             return true;

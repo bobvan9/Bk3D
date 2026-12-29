@@ -165,6 +165,31 @@ public class SectionGeometryTests
     }
 
     [Fact]
+    public void SeparateSectionModelsMeasureAcrossPlanes()
+    {
+        var box = Box(0, 0, 0, 20, 10, 6);
+        var builder = BoxBuilder(box);
+        var low = SectionModel.Build(box, new SectionPlane(new Vec3(0, 0, 1), 1));
+        var high = SectionModel.Build(box, new SectionPlane(new Vec3(0, 0, 1), 5));
+        var side = SectionModel.Build(box, new SectionPlane(new Vec3(1, 0, 0), 4));
+        var lowKey = SectionModel.KeyOf(new SectionPlane(new Vec3(0, 0, 1), 1));
+        var highKey = SectionModel.KeyOf(new SectionPlane(new Vec3(0, 0, 1), 5));
+        var sideKey = SectionModel.KeyOf(new SectionPlane(new Vec3(1, 0, 0), 4));
+        Assert.Equal(200, low.Faces[0].Area, 3);
+        Assert.Equal(60, side.Faces[0].Area, 3);
+
+        var parallel = builder.MeasureSection(low, high,
+            MeasureTarget.SectionFace(0, lowKey),
+            MeasureTarget.SectionFace(0, highKey));
+        Assert.Equal(4, parallel.Distance, 4);
+
+        var crossing = builder.MeasureSection(low, side,
+            MeasureTarget.SectionFace(0, lowKey),
+            MeasureTarget.SectionFace(0, sideKey));
+        Assert.Equal(0, crossing.Distance, 4);
+    }
+
+    [Fact]
     public void SectionTargetWithoutSectionIsRejected()
     {
         var builder = BoxBuilder(Box(0, 0, 0, 10, 10, 6));

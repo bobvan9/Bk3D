@@ -46,15 +46,18 @@ internal unsafe struct GpuEdgeConst
     /// <summary>Half width, half height and the line width in device pixels; w is 1 when the line
     /// follows the face depth slope.</summary>
     public Vector4 Screen;
-    /// <summary>The section plane in world space, and whether it is active at all.</summary>
+    /// <summary>The first section plane in world space.</summary>
     public Vector4 Clip;
+    public Vector4 Clip2;
+    public Vector4 Clip3;
+    /// <summary>x: active section plane count; y: segment count.</summary>
     public Vector4 Active;
     /// <summary>The pull towards the viewer: xyz the unit ortho shift direction, w the fallback distance in world units.</summary>
     public Vector4 Pull;
     /// <summary>xyz: the eye the perspective pull moves towards; w: 1 when the camera is perspective.</summary>
     public Vector4 Eye;
 
-    public const int Size = 144;
+    public const int Size = 176;
 
     public static GpuEdgeConst From(Camera camera, int width, int height, double lineWidth, double pull, double[]? clip, bool followDepth = true)
     {
@@ -62,13 +65,22 @@ internal unsafe struct GpuEdgeConst
         var m = camera.ViewProj();
         for (var i = 0; i < 16; i++) c.Vp[i] = (float)m[i];
         c.Screen = new Vector4(width / 2f, height / 2f, (float)lineWidth, followDepth ? 1f : 0f);
-        c.Clip = clip != null ? new Vector4((float)clip[0], (float)clip[1], (float)clip[2], (float)clip[3]) : Vector4.Zero;
-        c.Active = clip != null ? Vector4.One : Vector4.Zero;
+        var count = clip != null ? Math.Min(3, clip.Length / 4) : 0;
+        c.Clip = count > 0 ? At(clip!, 0) : Vector4.Zero;
+        c.Clip2 = count > 1 ? At(clip!, 1) : Vector4.Zero;
+        c.Clip3 = count > 2 ? At(clip!, 2) : Vector4.Zero;
+        c.Active = new Vector4(count, 0, 0, 0);
         var back = camera.Back;
         c.Pull = new Vector4((float)back.X, (float)back.Y, (float)back.Z, (float)pull);
         var eye = camera.Eye;
         c.Eye = new Vector4((float)eye.X, (float)eye.Y, (float)eye.Z, camera.Ortho ? 0f : 1f);
         return c;
+    }
+
+    private static Vector4 At(double[] clip, int plane)
+    {
+        var o = plane * 4;
+        return new Vector4((float)clip[o], (float)clip[o + 1], (float)clip[o + 2], (float)clip[o + 3]);
     }
 }
 
@@ -80,8 +92,10 @@ internal sealed unsafe class GpuEdgePass : IDisposable
             // The view-projection as the four column groups Bk3D stores, see GpuTypes.
             float4 q0, q1, q2, q3;
             float4 uScreen;      // half width, half height, device line width, depth-slope flag
-            float4 uClip;        // section plane in world space
-            float4 uActive;      // x: 1 when a section plane cuts this line set; y: segment count
+            float4 uClip;        // section plane 1 in world space
+            float4 uClip2;       // section plane 2 in world space
+            float4 uClip3;       // section plane 3 in world space
+            float4 uActive;      // x: active section plane count; y: segment count
             float4 uPull;        // xyz: unit ortho pull direction; w: pull distance for segments without their own
             float4 uEye;         // xyz: eye position for the perspective pull; w: 1 when perspective
         };
@@ -263,6 +277,8 @@ internal sealed unsafe class GpuEdgePass : IDisposable
             if (i.col.a < 0.0) discard;
             // DrawSegs' clip test: the fragment's world point in front of the plane writes nothing.
             if (uActive.x > 0.5 && dot(i.wp, uClip.xyz) + uClip.w > 0.0) discard;
+            if (uActive.x > 1.5 && dot(i.wp, uClip2.xyz) + uClip2.w > 0.0) discard;
+            if (uActive.x > 2.5 && dot(i.wp, uClip3.xyz) + uClip3.w > 0.0) discard;
             return float4(Enc(i.col.r), Enc(i.col.g), Enc(i.col.b), i.col.a);
         }
         """;

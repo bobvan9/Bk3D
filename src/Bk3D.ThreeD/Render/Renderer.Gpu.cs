@@ -113,10 +113,19 @@ public sealed partial class Renderer
             _gpu.Clear(Srgb.Encode(bg[0]) / 255.0, Srgb.Encode(bg[1]) / 255.0, Srgb.Encode(bg[2]) / 255.0);
         }
         _gpuPass!.Render(_gpu, mesh, BuildGpuFaces(mesh), GpuFrame.From(_cam, clip), FaceCount(mesh));
-        if (Section != null && _sectionCap is { Length: >= 9 } cap)
+        if (HasSection)
         {
-            _gpuCap!.Render(_gpu, cap, GpuCapConst.From(_cam, Theme.Cap));
-            _capOnGpu = true;
+            if (_sectionCaps.Length > 0)
+            {
+                _gpuCap!.Render(_gpu, _sectionCaps, _cam, Theme);
+                _capOnGpu = true;
+            }
+            else if (_sectionCap is { Length: >= 9 } cap)
+            {
+                var color = _sections.Length > 0 ? SectionPalette.ColorOf(Theme, _sections[0]) : Theme.CapZ;
+                _gpuCap!.Render(_gpu, cap, GpuCapConst.From(_cam, color));
+                _capOnGpu = true;
+            }
         }
         if (GpuEdgeOverlay(mesh, clip)) _edgesOnGpu = true;
         _facesOnGpu = true;

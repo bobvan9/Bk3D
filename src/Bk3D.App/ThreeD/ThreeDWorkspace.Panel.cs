@@ -32,45 +32,50 @@ internal sealed partial class ThreeDWorkspace
 
     internal Renderer Renderer => _viewport.Renderer;
 
-    internal MeasureResult Measure(MeasureTarget a, MeasureTarget b)
+    internal void PreviewSection(SectionPlane plane) => _viewport.PreviewSection(plane);
+
+    internal void PreviewSections(IReadOnlyList<SectionPlane> planes) => _viewport.PreviewSections(planes);
+
+    internal MeasureResult Measure(MeasureTarget a, MeasureTarget b) => _session.Measure(a, b);
+
+    private HashSet<string> ActiveSectionTokens()
     {
-        if (MeasureTarget.IsSectionKind(a.Kind) || MeasureTarget.IsSectionKind(b.Kind))
+        var tokens = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var plane in Renderer.Sections)
         {
-            var sm = _session.SectionFor(Renderer.Section) ?? throw new FeatureError("There is no active section to measure");
-            return _session.MeasureSection(sm, a, b);
+            var token = _session.SectionTokenNow(plane);
+            if (token.Length > 0) tokens.Add(token);
         }
-        return _session.Measure(a, b);
+        return tokens;
     }
 
-    internal SectionModel? CurrentSection => _session.SectionFor(Renderer.Section);
-
-    internal string SectionTokenNow => _session.SectionTokenNow(Renderer.Section);
-
-    internal bool SectionItemCurrent(SelItem it) =>
-        SelItem.IsSectionKind(it.Kind) && Renderer.Section != null && it.SectionKey.Length > 0 && it.SectionKey == SectionTokenNow;
+    internal bool SectionItemCurrent(SelItem it)
+    {
+        if (!SelItem.IsSectionKind(it.Kind) || it.SectionKey.Length == 0) return false;
+        foreach (var plane in Renderer.Sections)
+            if (_session.SectionTokenNow(plane) == it.SectionKey) return true;
+        return false;
+    }
 
     internal SectionFaceInfo? SectionFaceOf(SelItem it)
     {
         if (it.Kind != SelKinds.SectionFace || !SectionItemCurrent(it)) return null;
-        var sm = CurrentSection;
-        if (sm == null || it.SectionKey != _session.SectionToken(sm)) return null;
-        return it.Index >= 0 && it.Index < sm.Faces.Count ? sm.Faces[it.Index] : null;
+        var sm = _session.SectionByToken(it.SectionKey);
+        return sm != null && it.Index >= 0 && it.Index < sm.Faces.Count ? sm.Faces[it.Index] : null;
     }
 
     internal SectionEdgeInfo? SectionEdgeOf(SelItem it)
     {
         if (it.Kind != SelKinds.SectionEdge || !SectionItemCurrent(it)) return null;
-        var sm = CurrentSection;
-        if (sm == null || it.SectionKey != _session.SectionToken(sm)) return null;
-        return it.Index >= 0 && it.Index < sm.Edges.Count ? sm.Edges[it.Index] : null;
+        var sm = _session.SectionByToken(it.SectionKey);
+        return sm != null && it.Index >= 0 && it.Index < sm.Edges.Count ? sm.Edges[it.Index] : null;
     }
 
     internal SectionVertexInfo? SectionVertexOf(SelItem it)
     {
         if (it.Kind != SelKinds.SectionVertex || !SectionItemCurrent(it)) return null;
-        var sm = CurrentSection;
-        if (sm == null || it.SectionKey != _session.SectionToken(sm)) return null;
-        return it.Index >= 0 && it.Index < sm.Vertices.Count ? sm.Vertices[it.Index] : null;
+        var sm = _session.SectionByToken(it.SectionKey);
+        return sm != null && it.Index >= 0 && it.Index < sm.Vertices.Count ? sm.Vertices[it.Index] : null;
     }
 
     internal bool SectionItemValid(SelItem it) => it.Kind switch
@@ -83,9 +88,9 @@ internal sealed partial class ThreeDWorkspace
 
     internal void PruneSectionSelection()
     {
-        var token = SectionTokenNow;
-        _session.Selection.RemoveWhere(it => SelItem.IsSectionKind(it.Kind) && it.SectionKey != token);
-        if (_session.Selection.Hover is { } h && SelItem.IsSectionKind(h.Kind) && h.SectionKey != token)
+        var tokens = ActiveSectionTokens();
+        _session.Selection.RemoveWhere(it => SelItem.IsSectionKind(it.Kind) && !tokens.Contains(it.SectionKey));
+        if (_session.Selection.Hover is { } h && SelItem.IsSectionKind(h.Kind) && !tokens.Contains(h.SectionKey))
             _session.Selection.SetHover(null);
     }
 
@@ -241,9 +246,9 @@ internal sealed partial class ThreeDWorkspace
     internal void ExitModes()
     {
         DisposePanel(_active);
-        if (_viewport.Renderer.Section != null)
+        if (_viewport.Renderer.HasSection)
         {
-            _viewport.Renderer.Section = null;
+            _viewport.Renderer.ClearSections();
             SyncSectionState();
         }
     }

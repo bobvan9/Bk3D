@@ -394,7 +394,7 @@ internal sealed partial class ThreeDWorkspace : Control
         else
         {
             DisposePanel(win);
-            win.Section = null;
+            win.Sections = Array.Empty<SectionPlane>();
         }
         ResetAssemblyState(win, assembly);
         win.Location = loc;

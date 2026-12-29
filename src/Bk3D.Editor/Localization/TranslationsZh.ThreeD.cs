@@ -313,7 +313,12 @@ public static partial class TranslationsZh
         m["Normal distance"] = "法向距离";
         m["Section plane"] = "剖切平面";
         m["Section Plane"] = "剖切平面";
+        m["XY Plane"] = "XY 平面";
+        m["XZ Plane"] = "XZ 平面";
+        m["YZ Plane"] = "YZ 平面";
         m["Offset"] = "偏移";
+        m["Step"] = "步进";
+        m["Drag to move the section plane"] = "拖动以移动剖切平面";
         m["Selected"] = "所选";
         m["Flip side"] = "反转侧";
         m["Section Face <{0}> ({1})"] = "剖面 <{0}> ({1})";
@@ -324,6 +329,7 @@ public static partial class TranslationsZh
         m["Section Vertex  {0}"] = "剖面顶点  {0}";
         m["Section geometry"] = "剖面几何";
         m["Starts from the selected plane or face; choose a base plane and offset here. The section stays active while you use other commands; run Section View again to turn it off."] = "默认沿选中的基准面或平面面剖切，也可在此选择基准面并调整偏移。剖面会保持开启，可继续使用其他命令；再次运行“剖面视图”可将其关闭。";
+        m["Check one or more planes to cut the part. Each plane has its own offset, step and slider. Step is the distance per slider step; it defaults to 1% of the part size along that plane and can be changed."] = "勾选一个或多个平面进行剖切。每个平面有独立的偏移、步进和滑动条。步进是滑动条每格的移动距离，默认按该方向零件尺寸的 1% 计算，可手动修改。";
         m["Select a plane or planar face first."] = "请先选择基准面或平面面。";
         m["Select in the graphics area"] = "在图形区中选择";
         m["not a valid value"] = "值无效";

@@ -41,7 +41,7 @@ public sealed partial class Renderer
     private bool TryGpuComposite()
     {
         if (GpuReadbackForced || !_facesOnGpu) return false;
-        if ((Section != null && !_capOnGpu) || _previewMesh != null) return false;
+        if ((HasSection && !_capOnGpu) || _previewMesh != null) return false;
         if (_solids.Count > 0 || _tris.Count > 0) return false;
         // Always-on-top annotations are painted onto the resolved output afterwards, so they do not
         // need the raster arrays; only a depth-tested batch, or a supersampled overlay whose target

@@ -38,8 +38,9 @@ internal sealed class ThreeDSession
     private readonly ModelBuilder evaluation = new();
     private readonly Dictionary<string, FeatureStatus> statuses = new();
     private readonly Dictionary<string, Sh> preparedImports = new();
-    private SectionModel? sectionModel;
-    private string sectionKey = "";
+    private const int SectionCacheLimit = 24;
+    private readonly Dictionary<string, SectionModel> sectionModels = new();
+    private SectionModel? lastSectionModel;
     private int sectionBuild = -1;
 
     public DocStore Store { get; } = new();
@@ -257,19 +258,49 @@ internal sealed class ThreeDSession
         if (plane is null) return null;
         var key = SectionModel.KeyOf(plane);
         if (key.Length == 0) return null;
-        if (sectionModel != null && sectionBuild == BuildVersion && sectionKey == key) return sectionModel;
+        if (sectionBuild != BuildVersion)
+        {
+            sectionModels.Clear();
+            sectionBuild = BuildVersion;
+        }
+        if (sectionModels.TryGetValue(key, out var cached))
+        {
+            lastSectionModel = cached;
+            return cached;
+        }
+        if (sectionModels.Count >= SectionCacheLimit) sectionModels.Clear();
         var model = SectionModel.Build(evaluation.Current.Body, plane);
-        sectionModel = model;
-        sectionKey = key;
-        sectionBuild = BuildVersion;
+        sectionModels[key] = model;
+        lastSectionModel = model;
         return model;
     }
 
     public void InvalidateSection()
     {
-        sectionModel = null;
-        sectionKey = "";
+        sectionModels.Clear();
+        lastSectionModel = null;
         sectionBuild = -1;
+    }
+
+    /// <summary>Resolves a section target's token back to the model of the current build.</summary>
+    public SectionModel? SectionByToken(string? token)
+    {
+        if (string.IsNullOrEmpty(token)) return null;
+        var hash = token.LastIndexOf('#');
+        if (hash <= 0) return null;
+        if (!int.TryParse(token.AsSpan(hash + 1), out var build) || build != BuildVersion) return null;
+        if (sectionBuild != BuildVersion) return null;
+        var key = token[..hash];
+        return sectionModels.TryGetValue(key, out var model) ? model : null;
+    }
+
+    private SectionModel? TargetSection(MeasureTarget t)
+    {
+        if (!MeasureTarget.IsSectionKind(t.Kind)) return null;
+        if (t.SectionKey.Length > 0) return SectionByToken(t.SectionKey);
+        if (sectionBuild != BuildVersion) return null;
+        if (lastSectionModel != null) return lastSectionModel;
+        return sectionModels.Count == 1 ? sectionModels.Values.First() : null;
     }
 
     /// <summary>Identity of a section model in this session: its plane and the build it came from.</summary>
@@ -285,8 +316,11 @@ internal sealed class ThreeDSession
     {
         if (MeasureTarget.IsSectionKind(a.Kind) || MeasureTarget.IsSectionKind(b.Kind))
         {
-            var section = sectionModel ?? throw new FeatureError("There is no active section to measure");
-            return evaluation.MeasureSection(section, a, b);
+            var sa = TargetSection(a);
+            var sb = TargetSection(b);
+            if ((MeasureTarget.IsSectionKind(a.Kind) && sa == null) || (MeasureTarget.IsSectionKind(b.Kind) && sb == null))
+                throw new FeatureError("There is no active section to measure");
+            return evaluation.MeasureSection(sa, sb, a, b);
         }
         return evaluation.Measure(a, b);
     }

@@ -30,7 +30,9 @@ public class GpuShadingTests
         Hover = new[] { 0.0, 1.0, 0.0 },
         Preview = new[] { 1.0, 1.0, 0.0 },
         PreviewCut = new[] { 1.0, 0.5, 0.0 },
-        Cap = new[] { 0.5, 0.0, 0.0 },
+        CapX = new[] { 0.5, 0.0, 0.0 },
+        CapY = new[] { 0.5, 0.0, 0.0 },
+        CapZ = new[] { 0.5, 0.0, 0.0 },
     };
 
     /// <summary>A unit square facing the front camera, one face, smooth normals.</summary>
@@ -235,6 +237,77 @@ public class GpuShadingTests
             for (var x = 62; x < Size - 2; x++)
                 for (var y = 30; y < Size - 30; y++)
                     Assert.Equal(0xFFFFFFu, At(cut, x, y));
+        }
+    }
+
+    [Theory]
+    [InlineData("warp")]
+    [InlineData("hardware")]
+    public void MultipleSectionPlanesDiscardEveryClippedSideOnTheGpu(string tier)
+    {
+        var mesh = Cube();
+        var r = NewRenderer(ViewNames.Front, true, 6);
+        r.SetModel(mesh, 6, 0);
+        r.SetStates(FaceStates, Array.Empty<byte>());
+        r.SetFaceColors(FaceColors);
+        r.Draw();
+
+        var want = tier == "hardware" ? GpuTier.Hardware : GpuTier.Warp;
+        var gpu = GpuDevice.TryCreate(Size, Size, want);
+        if (gpu is null) return;
+        using (gpu)
+        using (var pass = new GpuMeshPass(gpu))
+        {
+            var theme = TestTheme();
+            var faces = TintedFaces(mesh);
+            uint[] Frame(double[]? clip)
+            {
+                gpu.Clear(theme.Background[0], theme.Background[1], theme.Background[2]);
+                pass.Render(gpu, mesh, faces, GpuFrame.From(r.Camera, clip));
+                var px = new uint[Size * Size];
+                gpu.Readback(px);
+                return px;
+            }
+
+            // Keep x <= 0, y <= 0 and finally y <= -0.5. The third plane only takes effect if
+            // the shader reads ClipPlane3 at the third plane count.
+            var clip2 = new[] { 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0 };
+            var clip3 = new[] { 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.5 };
+            var uncut = Frame(null);
+            var two = Frame(clip2);
+            var three = Frame(clip3);
+
+            int x0 = Size, x1 = -1, y0 = Size, y1 = -1, uncutCount = 0;
+            for (var y = 0; y < Size; y++)
+                for (var x = 0; x < Size; x++)
+                    if (IsModel(uncut[y * Size + x]))
+                    {
+                        uncutCount++;
+                        x0 = Math.Min(x0, x); x1 = Math.Max(x1, x);
+                        y0 = Math.Min(y0, y); y1 = Math.Max(y1, y);
+                    }
+            Assert.True(uncutCount > 2000, $"the unclipped frame only has {uncutCount} model pixels");
+            var cx = (x0 + x1) / 2;
+            var cy = (y0 + y1) / 2;
+
+            int Two = 0, Three = 0, Outside = 0, WrongHalf = 0;
+            for (var y = 0; y < Size; y++)
+                for (var x = 0; x < Size; x++)
+                {
+                    var p2 = IsModel(two[y * Size + x]);
+                    var p3 = IsModel(three[y * Size + x]);
+                    if (p2) Two++;
+                    if (p3) Three++;
+                    if (p3 && !p2) Outside++;
+                    if (p2 && (x > cx + 1 || y < cy - 1)) WrongHalf++;
+                    if (p3 && y < cy + (y1 - y0) / 8 - 2) WrongHalf++;
+                }
+            Assert.True(Two > 100, $"two planes kept only {Two} model pixels");
+            Assert.True(Two < uncutCount, $"two planes kept all {uncutCount} model pixels");
+            Assert.True(Three > 50, $"three planes kept only {Three} model pixels");
+            Assert.True(Three < Two, $"the third plane did not remove any pixels ({Three} vs {Two})");
+            Assert.Equal(0, Outside);
+            Assert.Equal(0, WrongHalf);
         }
     }
 

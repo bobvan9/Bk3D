@@ -41,8 +41,10 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             float4 p0, p1, p2, p3;   // view-projection
             float4 v0, v1, v2, v3;   // view
             float4 uL1Ortho;   // key light direction, w: 1 orthographic
-            float4 uL2Clip;    // fill light direction, w: 1 section active
-            float4 uClip;      // section plane in world space
+            float4 uL2Clip;    // fill light direction, w: active section plane count
+            float4 uClip;      // section plane 1 in world space
+            float4 uClip2;     // section plane 2 in world space
+            float4 uClip3;     // section plane 3 in world space
             float4 uK1;        // ambient, hemi, key, fill
             float4 uK2;        // contour, fresnel0, sheen, glint
             float4 uK3;        // tint sheen, rim
@@ -115,6 +117,8 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         float4 Shade(VOut i, bool front, bool ghost)
         {
             if (uL2Clip.w > 0.5 && dot(i.wp, uClip.xyz) + uClip.w > 0) discard;
+            if (uL2Clip.w > 1.5 && dot(i.wp, uClip2.xyz) + uClip2.w > 0) discard;
+            if (uL2Clip.w > 2.5 && dot(i.wp, uClip3.xyz) + uClip3.w > 0) discard;
 
             float4 base0 = uFaces[i.f * 2];
             if (base0.a <= 0.0) discard;

@@ -41,6 +41,8 @@ internal unsafe struct GpuFrame
     public Vector4 L1Ortho;
     public Vector4 L2Clip;
     public Vector4 ClipPlane;
+    public Vector4 ClipPlane2;
+    public Vector4 ClipPlane3;
     public Vector4 K1;
     public Vector4 K2;
     public Vector4 K3;
@@ -48,7 +50,7 @@ internal unsafe struct GpuFrame
     public Vector4 K5;   // environment sky radiance
     public Vector4 K6;   // environment ground radiance
 
-    public const int Size = 272;
+    public const int Size = 304;
 
     /// <summary>Fills the matrices, the camera-fixed lights, the section plane and the material
     /// terms from the same constants the software rasteriser reads.</summary>
@@ -60,8 +62,11 @@ internal unsafe struct GpuFrame
         var l1 = Renderer.L1;
         var l2 = Renderer.L2;
         f.L1Ortho = new Vector4((float)l1[0], (float)l1[1], (float)l1[2], camera.Ortho ? 1 : 0);
-        f.L2Clip = new Vector4((float)l2[0], (float)l2[1], (float)l2[2], clip != null ? 1 : 0);
-        f.ClipPlane = clip != null ? new Vector4((float)clip[0], (float)clip[1], (float)clip[2], (float)clip[3]) : Vector4.Zero;
+        var count = clip != null ? Math.Min(3, clip.Length / 4) : 0;
+        f.L2Clip = new Vector4((float)l2[0], (float)l2[1], (float)l2[2], count);
+        f.ClipPlane = count > 0 ? At(clip!, 0) : Vector4.Zero;
+        f.ClipPlane2 = count > 1 ? At(clip!, 1) : Vector4.Zero;
+        f.ClipPlane3 = count > 2 ? At(clip!, 2) : Vector4.Zero;
         f.K1 = new Vector4((float)Renderer.AmbientK, (float)Renderer.HemiK, (float)Renderer.KeyK, (float)Renderer.FillK);
         f.K2 = new Vector4((float)Renderer.ContourK, (float)Renderer.Fresnel0, (float)Renderer.SheenK, (float)Renderer.GlintK);
         f.K3 = new Vector4((float)Renderer.TintSheenK, (float)Renderer.RimK, 0, 0);
@@ -69,6 +74,12 @@ internal unsafe struct GpuFrame
         f.K5 = new Vector4((float)Renderer.EnvSkyR, (float)Renderer.EnvSkyG, (float)Renderer.EnvSkyB, 0);
         f.K6 = new Vector4((float)Renderer.EnvGroundR, (float)Renderer.EnvGroundG, (float)Renderer.EnvGroundB, 0);
         return f;
+    }
+
+    private static Vector4 At(double[] clip, int plane)
+    {
+        var o = plane * 4;
+        return new Vector4((float)clip[o], (float)clip[o + 1], (float)clip[o + 2], (float)clip[o + 3]);
     }
 
     // Vec.ToF32 allocates, and this runs once per frame.

@@ -133,13 +133,15 @@ public sealed class MeasureTarget
     public string Kind { get; set; } = "vertex"; // face | edge | vertex | sectionFace | sectionEdge | sectionVertex
     public int Index { get; set; }
     public Vec3 P { get; set; }
+    /// <summary>Session token of the section model a section target lives on.</summary>
+    public string SectionKey { get; set; } = "";
 
     public static MeasureTarget Face(int index) => new() { Kind = "face", Index = index };
     public static MeasureTarget Edge(int index) => new() { Kind = "edge", Index = index };
     public static MeasureTarget Vertex(Vec3 p) => new() { Kind = "vertex", P = p };
-    public static MeasureTarget SectionFace(int index) => new() { Kind = "sectionFace", Index = index };
-    public static MeasureTarget SectionEdge(int index) => new() { Kind = "sectionEdge", Index = index };
-    public static MeasureTarget SectionVertex(int index, Vec3 p) => new() { Kind = "sectionVertex", Index = index, P = p };
+    public static MeasureTarget SectionFace(int index, string sectionKey = "") => new() { Kind = "sectionFace", Index = index, SectionKey = sectionKey };
+    public static MeasureTarget SectionEdge(int index, string sectionKey = "") => new() { Kind = "sectionEdge", Index = index, SectionKey = sectionKey };
+    public static MeasureTarget SectionVertex(int index, Vec3 p, string sectionKey = "") => new() { Kind = "sectionVertex", Index = index, P = p, SectionKey = sectionKey };
 
     public static bool IsSectionKind(string? kind) => kind is "sectionFace" or "sectionEdge" or "sectionVertex";
 }

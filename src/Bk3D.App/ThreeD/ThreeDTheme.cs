@@ -38,7 +38,9 @@ internal static class ThreeDTheme
         Hover = Theme.CssColor("--hover-3d"),
         Preview = Theme.CssColor("--preview"),
         PreviewCut = Theme.CssColor("--preview-cut"),
-        Cap = Theme.CssColor("--cap"),
+        CapX = Theme.CssColor("--axis-x"),
+        CapY = Theme.CssColor("--axis-y"),
+        CapZ = Theme.CssColor("--axis-z"),
     };
 
     private static UiTheme? ui;

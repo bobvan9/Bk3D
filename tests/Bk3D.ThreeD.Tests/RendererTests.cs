@@ -18,7 +18,9 @@ public class RendererTests
         Hover = new[] { 0.0, 1.0, 0.0 },
         Preview = new[] { 1.0, 1.0, 0.0 },
         PreviewCut = new[] { 1.0, 0.5, 0.0 },
-        Cap = new[] { 0.5, 0.0, 0.0 },
+        CapX = new[] { 0.5, 0.0, 0.0 },
+        CapY = new[] { 0.5, 0.0, 0.0 },
+        CapZ = new[] { 0.5, 0.0, 0.0 },
     };
 
     /// <summary>A unit quad in the XY plane facing +Z, with one horizontal edge and four corner vertices.</summary>
@@ -667,6 +669,81 @@ public class RendererTests
         var left = Pixel(r, 70, 80);
         Assert.True(left.R > 0.3, $"left half should stay visible, got {left}");
         Assert.Equal((1.0, 1.0, 1.0), right);
+    }
+
+    [Fact]
+    public void SetSectionsNormalizesLimitsDuplicatesAndClears()
+    {
+        var r = FrontRenderer();
+        r.SetSections(new[]
+        {
+            new SectionPlane(new Vec3(0, 0, 2), 4),
+            new SectionPlane(new Vec3(1, 0, 0), 2),
+            new SectionPlane(new Vec3(0, 1, 0), 6),
+            new SectionPlane(new Vec3(0, 0, 1), 9),
+        });
+        Assert.Equal(3, r.Sections.Count);
+        Assert.Equal(1, r.Sections[0].Normal.Z, 12);
+        Assert.Equal(2, r.Sections[0].Offset, 12);
+        Assert.Equal(1, r.Sections[1].Normal.X, 12);
+        Assert.Equal(2, r.Sections[1].Offset, 12);
+        Assert.Equal(1, r.Sections[2].Normal.Y, 12);
+        Assert.Equal(6, r.Sections[2].Offset, 12);
+        Assert.Equal(r.Sections[0], r.Section);
+
+        r.SetSections(new[]
+        {
+            new SectionPlane(new Vec3(0, 0, 0), 1),
+            new SectionPlane(new Vec3(0, 0, 1), 2),
+        });
+        Assert.Equal(1, r.Sections.Count);
+        Assert.Equal(2, r.Section!.Offset, 12);
+
+        r.ClearSections();
+        Assert.Empty(r.Sections);
+        Assert.Null(r.Section);
+    }
+
+    [Fact]
+    public void SectionPaletteKeysColourByNormalAxisAndSurvivesFlip()
+    {
+        Assert.Equal(SectionPalette.AxisX, SectionPalette.AxisOf(new SectionPlane(new Vec3(1, 0, 0), 0)));
+        Assert.Equal(SectionPalette.AxisX, SectionPalette.AxisOf(new SectionPlane(new Vec3(-1, 0, 0), 4)));
+        Assert.Equal(SectionPalette.AxisY, SectionPalette.AxisOf(new SectionPlane(new Vec3(0, 1, 0), 0)));
+        Assert.Equal(SectionPalette.AxisY, SectionPalette.AxisOf(new SectionPlane(new Vec3(0, -1, 0), 4)));
+        Assert.Equal(SectionPalette.AxisZ, SectionPalette.AxisOf(new SectionPlane(new Vec3(0, 0, 1), 0)));
+        Assert.Equal(SectionPalette.AxisZ, SectionPalette.AxisOf(new SectionPlane(new Vec3(0, 0, -1), 4)));
+        Assert.Equal("--axis-x", SectionPalette.TokenOf(SectionPalette.AxisX));
+        Assert.Equal("--axis-y", SectionPalette.TokenOf(SectionPalette.AxisY));
+        Assert.Equal("--axis-z", SectionPalette.TokenOf(SectionPalette.AxisZ));
+        var theme = new RenderTheme();
+        Assert.NotEqual(SectionPalette.ColorOf(theme, SectionPalette.AxisX), SectionPalette.ColorOf(theme, SectionPalette.AxisY));
+        Assert.NotEqual(SectionPalette.ColorOf(theme, SectionPalette.AxisY), SectionPalette.ColorOf(theme, SectionPalette.AxisZ));
+        Assert.NotEqual(SectionPalette.ColorOf(theme, SectionPalette.AxisX), SectionPalette.ColorOf(theme, SectionPalette.AxisZ));
+    }
+
+    [Fact]
+    public void MultipleSectionPlanesClipByEveryActivePlane()
+    {
+        var r = FrontRenderer();
+        r.SetModel(Quad(), 1, 1);
+        r.SetSections(new[]
+        {
+            new SectionPlane(new Vec3(1, 0, 0), 0),
+            new SectionPlane(new Vec3(0, 1, 0), 0),
+        });
+        r.Draw();
+        var kept = Pixel(r, 75, 125);
+        Assert.True(kept.R > 0.3, $"the lower-left quadrant should stay visible, got {kept}");
+        Assert.Equal((1.0, 1.0, 1.0), Pixel(r, 75, 75));
+        Assert.Equal((1.0, 1.0, 1.0), Pixel(r, 125, 125));
+        Assert.Equal((1.0, 1.0, 1.0), Pixel(r, 125, 75));
+
+        r.SetSections(new[] { new SectionPlane(new Vec3(1, 0, 0), 0) });
+        r.Draw();
+        var left = Pixel(r, 75, 75);
+        Assert.True(left.R > 0.3, $"the upper-left quadrant should return with one plane, got {left}");
+        Assert.Equal((1.0, 1.0, 1.0), Pixel(r, 125, 75));
     }
 
     [Fact]

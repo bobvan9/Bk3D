@@ -441,9 +441,9 @@ internal sealed class MeasureToolPanel : PropertyPanel
         it.Kind == SelKinds.Face ? MeasureTarget.Face(it.Index)
         : it.Kind == SelKinds.Edge ? MeasureTarget.Edge(it.Index)
         : it.Kind == SelKinds.Vertex ? MeasureTarget.Vertex(it.P)
-        : it.Kind == SelKinds.SectionFace ? MeasureTarget.SectionFace(it.Index)
-        : it.Kind == SelKinds.SectionEdge ? MeasureTarget.SectionEdge(it.Index)
-        : it.Kind == SelKinds.SectionVertex ? MeasureTarget.SectionVertex(it.Index, it.P) : null;
+        : it.Kind == SelKinds.SectionFace ? MeasureTarget.SectionFace(it.Index, it.SectionKey)
+        : it.Kind == SelKinds.SectionEdge ? MeasureTarget.SectionEdge(it.Index, it.SectionKey)
+        : it.Kind == SelKinds.SectionVertex ? MeasureTarget.SectionVertex(it.Index, it.P, it.SectionKey) : null;
 
     private static bool Finite(Vec3 p) => double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z);
 
