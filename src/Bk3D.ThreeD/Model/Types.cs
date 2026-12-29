@@ -185,6 +185,9 @@ public class PartDocument
     /// <summary>Measurements pinned to the model geometry and shown in the graphics area.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<MeasureAnnotation>? MeasureAnnotations { get; set; }
+    /// <summary>Datum planes, axes and points created by the user.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<DatumEntity>? Datums { get; set; }
     /// <summary>Show the part's axis-aligned bounding envelope with its overall dimensions.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool EnvelopeBox { get; set; }

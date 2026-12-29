@@ -590,8 +590,13 @@ internal sealed class ScalePanel : PropertyPanel
     }
 }
 
-internal sealed class SectionPanel : PropertyPanel
+internal sealed class SectionPanel : DatumPanelBase
 {
+    private const string ModeOffset = "offset";
+    private const string ModeAxis = "axis";
+    private const string ModePoint = "point";
+    private const string FaceBoxKey = "section-face";
+
     private sealed class PlaneState
     {
         public int Axis;
@@ -602,60 +607,82 @@ internal sealed class SectionPanel : PropertyPanel
         public bool Flip;
         public double Step;
         public bool StepUserSet;
+        public string Mode = ModeOffset;
+        public SelBoxItem? AxisItem;
+        public SelBoxItem? PointItem;
     }
 
-    private ThreeDWorkspace app;
-    internal override void Rebind(ThreeDWorkspace workspace) => app = workspace;
     private readonly PlaneState[] _planes =
     {
         new() { Axis = 2, Label = "XY Plane", BaseNormal = new Vec3(0, 0, 1) },
         new() { Axis = 1, Label = "XZ Plane", BaseNormal = new Vec3(0, 1, 0) },
         new() { Axis = 0, Label = "YZ Plane", BaseNormal = new Vec3(1, 0, 0) },
     };
+    private readonly Dictionary<(PlaneState State, string Mode), SelectionBox> _boxes = new();
+    private SelectionBox? _faceBox;
+    private SelBoxItem? _faceRef;
+    private SectionPlane? _restoredFacePlane;
+    private bool _faceFlip;
 
-    public SectionPanel(ThreeDWorkspace app)
+    public SectionPanel(ThreeDWorkspace app) : base(app)
     {
-        this.app = app;
         Icon = "sectionView";
         Confirm = false;
         var b = app.BBox;
         foreach (var state in _planes)
             state.Offset = b != null ? MidOffset(b, state.Axis) : 0;
         var active = app.Renderer.Sections;
-        var restored = false;
+        var restoredAny = false;
         foreach (var plane in active)
         {
             var len = Vec.Len(plane.Normal);
             if (!(len > 1e-12) || !double.IsFinite(len)) continue;
             var n = Vec.Scale(plane.Normal, 1 / len);
             var off = plane.Offset / len;
-            var axis = SectionPalette.AxisOf(n);
-            var state = StateFor(axis);
-            if (state.Enabled) continue;
-            var s = Vec.Dot(n, state.BaseNormal) >= 0 ? 1 : -1;
-            state.Enabled = true;
-            state.Offset = s * off;
-            state.Flip = s < 0;
-            restored = true;
-        }
-        if (!restored)
-        {
-            var rf = app.SelectedPlaneRef();
-            var fr = rf != null ? app.FrameOfPlane(rf) : null;
-            if (fr is Frame f)
+            restoredAny = true;
+            if (IsAxisAligned(n, out var axis))
             {
-                var len = Vec.Len(f.N);
-                if (len > 1e-12 && double.IsFinite(len))
+                var state = StateFor(axis);
+                if (state.Enabled) continue;
+                var s = Vec.Dot(n, state.BaseNormal) >= 0 ? 1 : -1;
+                state.Enabled = true;
+                state.Offset = s * off;
+                state.Flip = s < 0;
+            }
+            else
+            {
+                _restoredFacePlane ??= new SectionPlane(n, off);
+            }
+        }
+        if (!restoredAny)
+        {
+            var sel = app.Sel.Items.FirstOrDefault();
+            if (sel != null && ConvertFaceRef(sel) is { } conv)
+            {
+                var frameNormal = default(Vec3);
+                var frameOrigin = default(Vec3);
+                var hasFrame = TryRefFrame(sel, out var frame);
+                if (hasFrame)
                 {
-                    var n = Vec.Scale(f.N, 1 / len);
-                    var state = StateFor(SectionPalette.AxisOf(n));
-                    var s = Vec.Dot(n, state.BaseNormal) >= 0 ? 1 : -1;
+                    frameNormal = Vec.Normalize(frame.N);
+                    frameOrigin = frame.O;
+                }
+                if (sel.Kind == SelKinds.Plane && hasFrame && Vec.Len(frameNormal) > 0.5
+                    && IsAxisAligned(frameNormal, out var axis))
+                {
+                    var state = StateFor(axis);
+                    var s = Vec.Dot(frameNormal, state.BaseNormal) >= 0 ? 1 : -1;
                     state.Enabled = true;
-                    state.Offset = s * Vec.Dot(n, f.O);
+                    state.Offset = s * Vec.Dot(frameNormal, frameOrigin);
                     state.Flip = s < 0;
                 }
+                else
+                {
+                    _faceRef = conv;
+                }
             }
-            if (!_planes.Any(p => p.Enabled)) StateFor(2).Enabled = true;
+            if (_restoredFacePlane == null && _faceRef == null && !_planes.Any(p => p.Enabled))
+                StateFor(2).Enabled = true;
         }
     }
 
@@ -664,6 +691,14 @@ internal sealed class SectionPanel : PropertyPanel
     private PlaneState StateFor(int axis) => _planes.First(p => p.Axis == axis);
 
     private static double At(Vec3 v, int i) => i == 0 ? v.X : i == 1 ? v.Y : v.Z;
+
+    private static bool IsAxisAligned(Vec3 n, out int axis)
+    {
+        axis = SectionPalette.AxisOf(n);
+        var d = Math.Abs(At(n, axis));
+        var sum = Math.Abs(n.X) + Math.Abs(n.Y) + Math.Abs(n.Z);
+        return d >= 1 - 1e-6 && sum - d <= 1e-6;
+    }
 
     private static double MidOffset(BBox b, int axis)
     {
@@ -718,15 +753,109 @@ internal sealed class SectionPanel : PropertyPanel
         return (lo, hi);
     }
 
+    private static string FormatLength(double value, UnitContext ctx)
+    {
+        var u = Units.UNIT_SYSTEMS[ctx.Units];
+        return Units.FormatNumber(value / u.Scale, ctx.Decimals);
+    }
+
+    private static string PlaneBoxKey(PlaneState state, string mode) => $"plane-{state.Axis}-{mode}";
+
+    private List<(string Value, string Label)> ModeOptions() => new()
+    {
+        (ModeOffset, Loc.T("Offset")),
+        (ModeAxis, Loc.T("Through Axis")),
+        (ModePoint, Loc.T("Through Point")),
+    };
+
+    private SelBoxItem? ConvertFaceRef(SelItem it)
+    {
+        if (it.Kind != SelKinds.Face && it.Kind != SelKinds.Plane && it.Kind != SelKinds.DatumPlane) return null;
+        return ConvertRefPlane(it);
+    }
+
+    private SelBoxItem? ConvertSectionAxis(SelItem it)
+    {
+        if (it.Kind != SelKinds.Face && it.Kind != SelKinds.Edge && it.Kind != SelKinds.DatumAxis) return null;
+        return ConvertAxis(it, true, true);
+    }
+
+    private bool TryGetFaceBasePlane(out SectionPlane plane)
+    {
+        plane = null!;
+        if (_faceRef?.Data is SelItem item)
+        {
+            if (!TryRefFrame(item, out var frame)) return false;
+            return SectionPlacement.TryFace(frame.O, frame.N, false, out plane);
+        }
+        if (_restoredFacePlane != null)
+        {
+            plane = _restoredFacePlane;
+            return true;
+        }
+        return false;
+    }
+
+    private bool FaceRequested => _faceRef != null || _restoredFacePlane != null;
+
+    private string AxisStatus(PlaneState state, UnitContext ctx)
+    {
+        if (state.AxisItem?.Data is not SelItem axis || !TryAxis(axis, true, true, out var origin, out var dir))
+            return Loc.T("Pick an axis that lies parallel to this plane. The section stays parallel to this plane and passes through the axis.");
+        if (!SectionPlacement.IsAxisParallel(dir, state.BaseNormal))
+            return Loc.F("The selected axis is not parallel to the {0}.", Loc.T(state.Label));
+        if (!SectionPlacement.TryParallelThroughAxis(origin, dir, state.BaseNormal, false, out var plane))
+            return Loc.T("Select a cylindrical face, circular edge or datum axis.");
+        return Loc.F("Offset: {0}", FormatLength(plane.Offset, ctx));
+    }
+
+    private string PointStatus(PlaneState state, UnitContext ctx)
+    {
+        if (state.PointItem?.Data is not SelItem point || !DatumGeometry.Finite(point.P))
+            return Loc.T("Pick a point. The section stays parallel to this plane and passes through the point.");
+        if (!SectionPlacement.TryParallelThroughPoint(point.P, state.BaseNormal, false, out var plane))
+            return Loc.T("Select a point on the model.");
+        return Loc.F("Offset: {0}", FormatLength(plane.Offset, ctx));
+    }
+
     private List<SectionPlane> ActivePlanes()
     {
         var list = new List<SectionPlane>(3);
+        if (TryGetFaceBasePlane(out var faceBase))
+        {
+            list.Add(_faceFlip ? SectionPlacement.Flip(faceBase) : faceBase);
+            return list;
+        }
         foreach (var state in _planes)
         {
             if (!state.Enabled) continue;
-            var n = state.Flip ? -state.BaseNormal : state.BaseNormal;
-            var off = state.Flip ? -state.Offset : state.Offset;
-            list.Add(new SectionPlane(n, off));
+            SectionPlane? plane = null;
+            switch (state.Mode)
+            {
+                case ModeAxis:
+                {
+                    if (state.AxisItem?.Data is SelItem axis
+                        && TryAxis(axis, true, true, out var origin, out var dir)
+                        && SectionPlacement.TryParallelThroughAxis(origin, dir, state.BaseNormal, state.Flip, out var axisPlane))
+                        plane = axisPlane;
+                    break;
+                }
+                case ModePoint:
+                {
+                    if (state.PointItem?.Data is SelItem point
+                        && DatumGeometry.Finite(point.P)
+                        && SectionPlacement.TryParallelThroughPoint(point.P, state.BaseNormal, state.Flip, out var pointPlane))
+                        plane = pointPlane;
+                    break;
+                }
+                default:
+                {
+                    if (SectionPlacement.TryFromOffset(state.BaseNormal, state.Offset, state.Flip, out var offsetPlane))
+                        plane = offsetPlane;
+                    break;
+                }
+            }
+            if (plane != null) list.Add(plane);
         }
         return list;
     }
@@ -739,6 +868,13 @@ internal sealed class SectionPanel : PropertyPanel
 
     private void Preview() => app.PreviewSections(ActivePlanes());
 
+    public override bool OnPick(SelItem item, bool additive)
+    {
+        if (ActiveBox == null) return false;
+        ActiveBox.Toggle(item, additive);
+        return true;
+    }
+
     public override List<PmNode> Render()
     {
         // Mount after the previous panel cancels, so its cleanup cannot clear these planes.
@@ -747,46 +883,153 @@ internal sealed class SectionPanel : PropertyPanel
             if (!state.StepUserSet)
                 state.Step = DefaultStep(state.Axis, ctx);
         Apply();
+        _boxes.Clear();
         var roots = new List<PmNode>();
+        var hasFace = TryGetFaceBasePlane(out var faceBase);
+        var faceRequested = FaceRequested;
+        var faceAccent = hasFace
+            ? ThreeDTheme.Color(SectionPalette.TokenOf(faceBase))
+            : ThreeDTheme.Color("--accent");
+
+        var faceFilter = new PickFilter { PlanarOnly = true, Plane = true, DatumPlane = true };
+        var faceBox = new SelectionBox(this, "Face", faceFilter, ConvertFaceRef, items =>
+        {
+            var last = items.Count > 0 ? items[^1] : null;
+            _restoredFacePlane = null;
+            _faceRef = last?.Data is SelItem ? last : null;
+            _faceFlip = false;
+            ClearMessage();
+            Apply();
+            app.RefreshPanel();
+        }, single: true, placeholder: "Select a planar face for the section", icon: "datumPlane", key: FaceBoxKey);
+        _faceBox = faceBox;
+        if (_faceRef != null) faceBox.SetItems(new List<SelBoxItem> { _faceRef });
+        else if (_restoredFacePlane != null) faceBox.SetItems(new List<SelBoxItem> { new() { Label = Loc.T("Current section plane") } });
+
+        var faceChildren = new List<PmNode?> { faceBox.Node };
+        if (hasFace)
+        {
+            faceChildren.Add(PanelKit.Check("Flip side", _faceFlip, v => { _faceFlip = v; Apply(); }, faceAccent));
+            faceChildren.Add(new PmParaNode(Loc.T("Face section is active. XY, XZ and YZ plane settings are ignored until the face is cleared.")));
+        }
+        else if (faceRequested)
+        {
+            faceChildren.Add(new PmParaNode(Loc.T("The selected face is no longer available. Select another face or remove it.")));
+        }
+        else
+        {
+            faceChildren.Add(new PmParaNode(Loc.T("Select a planar face. The section follows that face's exact plane. While a face is selected, the XY, XZ and YZ planes are ignored.")));
+        }
+        roots.Add(PanelKit.Sec(Loc.T("Face"), faceChildren, collapsed: false, hasCheck: false, accent: faceAccent, icon: "plane"));
+
+        var axisFilter = new PickFilter { Face = true, Edge = true, RadiusOnly = true, DatumAxis = true };
+        var pointFilter = new PickFilter { Face = true, Edge = true, Vertex = true, DatumPoint = true };
+
         foreach (var state in _planes)
         {
             var s = state;
+            var label = Loc.T(s.Label);
             var accent = ThreeDTheme.Color(SectionPalette.TokenOf(s.Axis));
-            var (min, max) = SliderRange(s);
-            PmSliderNode? offsetSlider = null;
-            var offsetField = new PmNumberNode("Offset", null, s.Offset, "length", ctx, null, null,
-                v =>
-                {
-                    s.Offset = v;
-                    offsetSlider?.SyncValue(v);
-                    Apply();
-                }, accent)
-            { Grow = true };
-            var stepField = new PmNumberNode("Step", null, s.Step, "length", ctx, 1e-6, null,
-                v =>
-                {
-                    s.Step = v;
-                    s.StepUserSet = true;
-                    offsetSlider?.SetStep(v);
-                }, accent)
-            { Grow = true };
-            offsetSlider = new PmSliderNode(min, max, s.Step, s.Offset,
-                v =>
-                {
-                    s.Offset = v;
-                    offsetField.SetValue(v);
-                    Preview();
-                },
-                () => Apply(),
-                "Drag to move the section plane", accent);
-            roots.Add(PanelKit.Sec(s.Label, new PmNode?[]
+            if (hasFace)
             {
-                new PmRow(offsetField, stepField),
-                offsetSlider,
-                PanelKit.Check("Flip side", s.Flip, v => { s.Flip = v; Apply(); }, accent),
-            }, collapsed: !s.Enabled, hasCheck: true, isChecked: s.Enabled, onCheck: v => { s.Enabled = v; Apply(); }, accent: accent));
+                roots.Add(PanelKit.Sec(label, new PmNode?[]
+                {
+                    new PmParaNode(Loc.T("Ignored while a face is selected. Check this plane to clear the face and switch back to it.")),
+                }, collapsed: true, hasCheck: true, isChecked: false, onCheck: v =>
+                {
+                    if (!v) return;
+                    _faceRef = null;
+                    _restoredFacePlane = null;
+                    _faceFlip = false;
+                    foreach (var p in _planes) p.Enabled = false;
+                    s.Enabled = true;
+                    ClearMessage();
+                    Apply();
+                    app.RefreshPanel();
+                }, accent: accent));
+                continue;
+            }
+
+            var modeNode = new PmSelectNode(Loc.T("Method"), null, s.Mode, ModeOptions(), value =>
+            {
+                s.Mode = value;
+                ClearMessage();
+                app.RefreshPanel();
+                if (_boxes.TryGetValue((s, value), out var next)) Activate(next);
+                else if (_faceBox != null) Activate(_faceBox);
+            });
+            var children = new List<PmNode?> { modeNode };
+            if (s.Mode == ModeAxis)
+            {
+                var stateRef = s;
+                var axisBox = new SelectionBox(this, "Axis", axisFilter, ConvertSectionAxis, items =>
+                {
+                    stateRef.AxisItem = items.Count > 0 ? items[^1] : null;
+                    ClearMessage();
+                    Apply();
+                    app.RefreshPanel();
+                }, single: true, placeholder: "Select a cylindrical face, circular edge or datum axis", icon: "datumAxis", key: PlaneBoxKey(stateRef, ModeAxis));
+                _boxes[(s, ModeAxis)] = axisBox;
+                if (s.AxisItem != null) axisBox.SetItems(new List<SelBoxItem> { s.AxisItem });
+                children.Add(axisBox.Node);
+                children.Add(new PmParaNode(AxisStatus(s, ctx)));
+            }
+            else if (s.Mode == ModePoint)
+            {
+                var stateRef = s;
+                var pointBox = new SelectionBox(this, "Point", pointFilter, ConvertPoint, items =>
+                {
+                    stateRef.PointItem = items.Count > 0 ? items[^1] : null;
+                    ClearMessage();
+                    Apply();
+                    app.RefreshPanel();
+                }, single: true, placeholder: "Select a point on the model", icon: "datumPoint", key: PlaneBoxKey(stateRef, ModePoint));
+                _boxes[(s, ModePoint)] = pointBox;
+                if (s.PointItem != null) pointBox.SetItems(new List<SelBoxItem> { s.PointItem });
+                children.Add(pointBox.Node);
+                children.Add(new PmParaNode(PointStatus(s, ctx)));
+            }
+            else
+            {
+                var (min, max) = SliderRange(s);
+                PmSliderNode? offsetSlider = null;
+                var offsetField = new PmNumberNode("Offset", null, s.Offset, "length", ctx, null, null,
+                    v =>
+                    {
+                        s.Offset = v;
+                        offsetSlider?.SyncValue(v);
+                        Apply();
+                    }, accent)
+                { Grow = true };
+                var stepField = new PmNumberNode("Step", null, s.Step, "length", ctx, 1e-6, null,
+                    v =>
+                    {
+                        s.Step = v;
+                        s.StepUserSet = true;
+                        offsetSlider?.SetStep(v);
+                    }, accent)
+                { Grow = true };
+                offsetSlider = new PmSliderNode(min, max, s.Step, s.Offset,
+                    v =>
+                    {
+                        s.Offset = v;
+                        offsetField.SetValue(v);
+                        Preview();
+                    },
+                    () => Apply(),
+                    "Drag to move the section plane", accent);
+                children.Add(new PmRow(offsetField, stepField));
+                children.Add(offsetSlider);
+            }
+            children.Add(PanelKit.Check("Flip side", s.Flip, v => { s.Flip = v; Apply(); }, accent));
+            roots.Add(PanelKit.Sec(label, children, collapsed: !s.Enabled, hasCheck: true, isChecked: s.Enabled, onCheck: v =>
+            {
+                s.Enabled = v;
+                if (v) ClearMessage();
+                Apply();
+            }, accent: accent));
         }
-        roots.Add(new PmParaNode("Check one or more planes to cut the part. Each plane has its own offset, step and slider. Step is the distance per slider step; it defaults to 1% of the part size along that plane and can be changed."));
+        roots.Add(new PmParaNode(Loc.T("Select a planar face to cut along that face, or check one or more base planes. Each plane can use its own offset, step, slider, through-axis or through-point placement; XY, XZ and YZ placements stay parallel to their base plane. Step defaults to 1% of the part size along that plane.")));
         return roots;
     }
 

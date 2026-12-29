@@ -33,6 +33,7 @@ public static partial class TranslationsZh
         m["Home"] = "常用";
         m["Insert"] = "插入";
         m["Measure"] = "测量";
+        m["Datum"] = "基准";
         m["Minimize the ribbon"] = "最小化功能区";
         m["Navigate"] = "导航";
         m["Offset"] = "偏移";

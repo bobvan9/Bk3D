@@ -44,6 +44,10 @@ internal static class ThreeDIconStyle
         // Appearance
         ["material"] = "abt",
         ["appearance"] = "vratb",
+        // Datum
+        ["datumPlane"] = "aab",
+        ["datumAxis"] = "bat",
+        ["datumPoint"] = "rra",
         // Measure
         ["measure"] = "ba",
         ["quickMeasure"] = "btarr",

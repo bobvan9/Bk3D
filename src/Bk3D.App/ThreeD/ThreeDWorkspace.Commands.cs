@@ -315,6 +315,20 @@ internal sealed partial class ThreeDWorkspace
         Cmd("appearance", "Appearance...", () => { _ = AppearanceAsync(); }, "appearance", null, null, "color colour");
         Cmd("options", "Options...", () => { _ = OptionsAsync(); }, "settings", null, null, "settings preferences theme");
 
+        // ---- datum ----
+        Cmd("datumPlane", "Datum Plane", () => OpenPanel(new DatumPlanePanel(this)), "datumPlane", null,
+            "Create a datum plane through three points, a point parallel to a plane, an axis at an angle to a plane, or an axis and a point.",
+            "datum datum plane reference plane 基准面 基准 三点 平行 角度 轴 点",
+            enabled: () => _session.Bbox != null && In3d());
+        Cmd("datumAxis", "Datum Axis", () => OpenPanel(new DatumAxisPanel(this)), "datumAxis", null,
+            "Create a datum axis along the centre of a cylindrical or arc face.",
+            "datum datum axis reference 基准轴 基准 圆柱 弧面 中心轴",
+            enabled: () => _session.Bbox != null && In3d());
+        Cmd("datumPoint", "Datum Point", () => OpenPanel(new DatumPointPanel(this)), "datumPoint", null,
+            "Create a datum point at a picked point on the model.",
+            "datum datum point reference 基准点 基准 点",
+            enabled: () => _session.Bbox != null && In3d());
+
         // ---- evaluate ----
         Cmd("measure", "Measure", () => OpenPanel(new MeasurePanel(this)), "measure", null,
             "Measure distances, lengths, angles and areas.", "distance length angle area",
@@ -598,6 +612,23 @@ internal sealed partial class ThreeDWorkspace
             }
             case SelKinds.Origin:
                 return Loc.T("Origin");
+            case SelKinds.DatumPlane:
+                return DatumVisuals.LabelForId(doc, it.Name);
+            case SelKinds.DatumAxis:
+                return DatumVisuals.LabelForId(doc, it.Name);
+            case SelKinds.DatumPoint:
+            {
+                if (doc.Datums is { } datums)
+                {
+                    var d = datums.FirstOrDefault(x => x != null && x.Id == it.Name && x.Kind == DatumKind.Point);
+                    if (d != null)
+                    {
+                        var xyz = FormatGroup(new[] { d.Origin.X / u.Scale, d.Origin.Y / u.Scale, d.Origin.Z / u.Scale }, dec);
+                        return DatumVisuals.LabelForId(doc, it.Name) + "  " + string.Join(", ", xyz);
+                    }
+                }
+                return DatumVisuals.LabelForId(doc, it.Name);
+            }
             default:
                 return "";
         }

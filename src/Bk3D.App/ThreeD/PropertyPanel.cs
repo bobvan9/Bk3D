@@ -47,7 +47,8 @@ internal abstract class PropertyPanel
             SelectionBox? next = null;
             if (previous != null)
             {
-                next = Boxes.FirstOrDefault(b => b.Label == previous.Label);
+                if (previous.Key.Length > 0) next = Boxes.FirstOrDefault(b => b.Key == previous.Key);
+                if (next == null) next = Boxes.FirstOrDefault(b => b.Label == previous.Label);
                 if (next == null && index >= 0 && index < Boxes.Count) next = Boxes[index];
             }
             ActiveBox = next ?? Boxes.FirstOrDefault();
@@ -108,6 +109,7 @@ internal sealed class SelectionBox
     private readonly Action<List<SelBoxItem>> onChange;
     private readonly bool single;
     public string Label { get; }
+    public string Key { get; }
     public PickFilter Filter { get; }
     public string Placeholder { get; }
     public string? IconName { get; }
@@ -116,7 +118,7 @@ internal sealed class SelectionBox
     internal PmSelBoxNode Node { get; }
 
     public SelectionBox(PropertyPanel panel, string label, PickFilter filter, Func<SelItem, SelBoxItem?> convert,
-        Action<List<SelBoxItem>> onChange, bool single = false, string? placeholder = null, string? icon = null)
+        Action<List<SelBoxItem>> onChange, bool single = false, string? placeholder = null, string? icon = null, string? key = null)
     {
         this.panel = panel;
         this.convert = convert;
@@ -125,6 +127,7 @@ internal sealed class SelectionBox
         Placeholder = Loc.T(placeholder ?? "Select in the graphics area");
         IconName = icon;
         Label = Loc.T(label);
+        Key = key ?? "";
         Filter = filter;
         Node = new PmSelBoxNode(this);
         panel.Boxes.Add(this);
@@ -170,6 +173,8 @@ internal sealed class SelectionBox
         if (x == null) return null;
         if (SelItem.IsSectionKind(x.Kind))
             return x.Kind + ":" + x.SectionKey + ":" + x.Index;
+        if (SelItem.IsDatumKind(x.Kind))
+            return x.Kind + ":" + x.Name;
         return x.Kind == SelKinds.Face || x.Kind == SelKinds.Edge ? x.Kind + ":" + x.Name : null;
     }
 

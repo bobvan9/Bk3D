@@ -20,6 +20,9 @@ public sealed class PickFilter
     public bool RadiusOnly { get; set; }
     /// <summary>Only edges with a direction (straight lines) count as edges.</summary>
     public bool LinearOnly { get; set; }
+    public bool DatumPlane { get; set; }
+    public bool DatumAxis { get; set; }
+    public bool DatumPoint { get; set; }
 }
 
 public sealed class UnitContext

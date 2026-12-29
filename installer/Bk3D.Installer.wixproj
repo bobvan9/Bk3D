@@ -1,7 +1,7 @@
 <Project Sdk="WixToolset.Sdk/6.0.2">
   <Import Project="..\src\Bk3D.UpdateHost\UpdateEngineVersion.props" />
   <PropertyGroup>
-    <Bk3DVersion>1.0.0.6</Bk3DVersion>
+    <Bk3DVersion>1.0.0.7</Bk3DVersion>
     <Bk3DPublishDir Condition="'$(Bk3DPublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish\win-x64</Bk3DPublishDir>
     <UpdateEnginePublishDir>$(Bk3DPublishDir)\Update</UpdateEnginePublishDir>
     <SetupCaProject>$(MSBuildThisFileDirectory)SetupCa\Bk3D.SetupCa.csproj</SetupCaProject>

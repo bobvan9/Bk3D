@@ -126,7 +126,11 @@ internal sealed partial class ThreeDWorkspace
 
     private PickFilter PickFilterNow()
     {
-        if (_panel == null) return new PickFilter { Face = true, Edge = true, Vertex = true, Plane = true };
+        if (_panel == null) return new PickFilter
+        {
+            Face = true, Edge = true, Vertex = true, Plane = true,
+            DatumPlane = true, DatumAxis = true, DatumPoint = true,
+        };
         var f = _panel.Filter();
         return new PickFilter
         {
@@ -137,6 +141,9 @@ internal sealed partial class ThreeDWorkspace
             PlanarOnly = f.PlanarOnly,
             RadiusOnly = f.RadiusOnly,
             LinearOnly = f.LinearOnly,
+            DatumPlane = f.DatumPlane,
+            DatumAxis = f.DatumAxis,
+            DatumPoint = f.DatumPoint,
         };
     }
 

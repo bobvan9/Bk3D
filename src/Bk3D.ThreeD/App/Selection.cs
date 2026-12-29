@@ -16,6 +16,9 @@ public static class SelKinds
     public const string SectionFace = "sectionFace";
     public const string SectionEdge = "sectionEdge";
     public const string SectionVertex = "sectionVertex";
+    public const string DatumPlane = "datumPlane";
+    public const string DatumAxis = "datumAxis";
+    public const string DatumPoint = "datumPoint";
 }
 
 public sealed class SelItem
@@ -40,9 +43,14 @@ public sealed class SelItem
         new() { Kind = SelKinds.SectionEdge, Index = index, Name = name, SectionKey = sectionKey, P = p };
     public static SelItem SectionVertex(int index, string name, string sectionKey, Vec3 p) =>
         new() { Kind = SelKinds.SectionVertex, Index = index, Name = name, SectionKey = sectionKey, P = p };
+    public static SelItem DatumPlane(string id, Vec3 p) => new() { Kind = SelKinds.DatumPlane, Name = id, P = p };
+    public static SelItem DatumAxis(string id, Vec3 p) => new() { Kind = SelKinds.DatumAxis, Name = id, P = p };
+    public static SelItem DatumPoint(string id, Vec3 p) => new() { Kind = SelKinds.DatumPoint, Name = id, P = p };
 
     public static bool IsSectionKind(string? kind) =>
         kind is SelKinds.SectionFace or SelKinds.SectionEdge or SelKinds.SectionVertex;
+    public static bool IsDatumKind(string? kind) =>
+        kind is SelKinds.DatumPlane or SelKinds.DatumAxis or SelKinds.DatumPoint;
 
     public SelItem WithIndex(int index) => new() { Kind = Kind, Index = index, Name = Name, P = P, Ref = Ref, SectionKey = SectionKey };
 
@@ -65,6 +73,10 @@ public sealed class SelItem
             }
             case SelKinds.Origin:
                 return true;
+            case SelKinds.DatumPlane:
+            case SelKinds.DatumAxis:
+            case SelKinds.DatumPoint:
+                return a.Name == b.Name;
             default:
                 return false;
         }

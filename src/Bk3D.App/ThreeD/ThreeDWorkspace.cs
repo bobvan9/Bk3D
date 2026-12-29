@@ -459,7 +459,7 @@ internal sealed partial class ThreeDWorkspace : Control
         if (ColorKeyOf(_session.Store.Doc) != _shownColor) ApplyModelColor();
         if (!_loading && !_closingPanel)
         {
-            if (reason == "annotation") _viewport.RefreshOverlays();
+            if (reason is "annotation" or "datum") _viewport.RefreshOverlays();
             else RebuildNow();
         }
         SyncChrome();

@@ -224,6 +224,55 @@ public static class Document
         {
             obj.Remove("measureAnnotations");
         }
+        if (obj["datums"] is JsonArray rawDatums)
+        {
+            static Vec3? PointOf(JsonNode? node)
+            {
+                var xyz = JsonUtil.NumArray(node, 3);
+                if (xyz is null || xyz.Any(v => !double.IsFinite(v))) return null;
+                return new Vec3(xyz[0], xyz[1], xyz[2]);
+            }
+            static Vec3? UnitDirOf(JsonNode? node)
+            {
+                if (PointOf(node) is not Vec3 v) return null;
+                var len = Vec.Len(v);
+                if (!double.IsFinite(len) || len <= 1e-9) return null;
+                return v * (1 / len);
+            }
+            var datums = new JsonArray();
+            var usedDatumIds = new HashSet<string>(featureIds);
+            var serial = 1;
+            foreach (var item in rawDatums)
+            {
+                if (item is not JsonObject dobj) continue;
+                var kind = JsonUtil.Str(dobj["kind"]);
+                if (!DatumKind.IsKnown(kind)) continue;
+                if (PointOf(dobj["origin"]) is not { } origin) continue;
+                Vec3? dir = UnitDirOf(dobj["direction"]);
+                if (kind != DatumKind.Point && dir is null) continue;
+                Vec3? xdir = kind == DatumKind.Plane ? UnitDirOf(dobj["xDirection"]) : null;
+                var id = JsonUtil.Str(dobj["id"]);
+                if (string.IsNullOrWhiteSpace(id) || !usedDatumIds.Add(id))
+                {
+                    do { id = "d" + serial++; } while (!usedDatumIds.Add(id));
+                }
+                var clean = new JsonObject
+                {
+                    ["id"] = id,
+                    ["kind"] = kind,
+                    ["origin"] = new JsonArray(origin.X, origin.Y, origin.Z),
+                };
+                if (kind != DatumKind.Point && dir is Vec3 dv) clean["direction"] = new JsonArray(dv.X, dv.Y, dv.Z);
+                if (xdir is Vec3 xv) clean["xDirection"] = new JsonArray(xv.X, xv.Y, xv.Z);
+                datums.Add(clean);
+            }
+            if (datums.Count > 0) obj["datums"] = datums;
+            else obj.Remove("datums");
+        }
+        else
+        {
+            obj.Remove("datums");
+        }
 
         var doc = ThreeDJson.Deserialize<PartDocument>(obj);
 
@@ -239,6 +288,8 @@ public static class Document
             if (Js.IsSafeInteger(suffix) && suffix < Js.MAX_SAFE_INTEGER) maxId = Math.Max(maxId, suffix);
         }
         foreach (var f in doc.Features) ConsiderId(f.Id);
+        if (doc.Datums is not null)
+            foreach (var d in doc.Datums) ConsiderId(d.Id);
         doc.NextId = Math.Max(rawNextId is { } rn && Js.IsSafeInteger(rn) && rn > 0 ? rn : 1, maxId + 1);
         return doc;
     }
@@ -422,6 +473,7 @@ public static class Document
         copy.NodeColors = doc.NodeColors is null ? null : new Dictionary<string, string>(doc.NodeColors);
         copy.Features = doc.Features;
         copy.MeasureAnnotations = doc.MeasureAnnotations?.Select(a => a.Clone()).ToList();
+        copy.Datums = doc.Datums?.Select(d => d.Clone()).ToList();
         copy.EnvelopeBox = doc.EnvelopeBox;
         copy.Blobs = blobs;
         copy.NextId = doc.NextId;

@@ -68,6 +68,15 @@ public static class PartTransform
                 if (a.RayB is Vec3 rayB) a.RayB = Vec.QRotate(r, rayB);
             }
         }
+        if (doc.Datums is { } datums)
+        {
+            foreach (var d in datums)
+            {
+                d.Origin = pivot + Vec.QRotate(r, d.Origin - pivot);
+                if (d.Direction is Vec3 dir) d.Direction = Vec.QRotate(r, dir);
+                if (d.XDirection is Vec3 x) d.XDirection = Vec.QRotate(r, x);
+            }
+        }
     }
 
     public static void TranslatePart(PartDocument doc, Vec3 delta)
@@ -81,6 +90,10 @@ public static class PartTransform
                 a.A += delta;
                 a.B += delta;
             }
+        }
+        if (doc.Datums is { } datums)
+        {
+            foreach (var d in datums) d.Origin += delta;
         }
     }
 
@@ -120,6 +133,10 @@ public static class PartTransform
                 a.B *= factor;
                 if (a.Kind != MeasureAnnotationKind.Angle) a.Value *= factor;
             }
+        }
+        if (doc.Datums is { } datums)
+        {
+            foreach (var d in datums) d.Origin *= factor;
         }
         return true;
     }

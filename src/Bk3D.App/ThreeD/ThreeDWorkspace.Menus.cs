@@ -94,6 +94,10 @@ internal sealed partial class ThreeDWorkspace
             {
                 var items = new List<MenuItem>
                 {
+                    Sub("Datum", "datumPlane", () => new List<MenuItem>
+                    {
+                        M("datumPlane"), M("datumAxis"), M("datumPoint"),
+                    }),
                     Sub("Evaluate", "measure", () => new List<MenuItem>
                     {
                         M("measure"), M("quickMeasure"), M("envelopeBox"), Sep(),

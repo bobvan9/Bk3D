@@ -75,7 +75,11 @@ internal sealed class ThreeDViewport : Control
     }
 
     private const int DRAG_PX = 4;
-    private static readonly PickFilter AllPick = new() { Face = true, Edge = true, Vertex = true, Plane = true };
+    private static readonly PickFilter AllPick = new()
+    {
+        Face = true, Edge = true, Vertex = true, Plane = true,
+        DatumPlane = true, DatumAxis = true, DatumPoint = true,
+    };
     private static readonly List<SelItem> NoItems = new();
 
     private ThreeDSession session;
@@ -488,6 +492,7 @@ internal sealed class ThreeDViewport : Control
         SyncSectionCap();
         DrawSectionOverlay();
         DrawPlanes();
+        DrawDatums();
         originSel = session.Selection.Has(SelItem.Origin()) || session.Selection.Hover?.Kind == SelKinds.Origin;
         DrawOrigin();
         DrawPmi();
@@ -1644,6 +1649,18 @@ internal sealed class ThreeDViewport : Control
         } : null);
     }
 
+    private void DrawDatums()
+    {
+        var selectedIds = new HashSet<string>();
+        foreach (var it in session.Selection.Items)
+            if (SelItem.IsDatumKind(it.Kind)) selectedIds.Add(it.Name);
+        foreach (var it in ExtraHighlights())
+            if (SelItem.IsDatumKind(it.Kind)) selectedIds.Add(it.Name);
+        var hover = session.Selection.Hover;
+        var hoverId = hover != null && SelItem.IsDatumKind(hover.Kind) ? hover.Name : null;
+        DatumVisuals.Draw(renderer, session.Store.Doc.Datums, session.Bbox, selectedIds, hoverId);
+    }
+
     /// <summary>What zoom to fit and the standard views frame: the solid and visible PMI, or what the view shows without them.</summary>
     private SceneBoundingSphere? FitSphere()
     {
@@ -1855,19 +1872,78 @@ internal sealed class ThreeDViewport : Control
             var o = cam.Project(Vec3.Zero);
             if (Math.Sqrt((o.X - x) * (o.X - x) + (o.Y - y) * (o.Y - y)) < 9) return SelItem.Origin();
         }
-        if (f.Plane && planes.Count > 0)
+        if ((f.DatumAxis || f.DatumPoint) && session.Store.Doc.Datums is { Count: > 0 } datumItems)
+        {
+            var hitRadius = DatumVisuals.DisplayHalf(session.Bbox);
+            var around = DatumVisuals.CenterOf(session.Bbox);
+            double best = double.PositiveInfinity;
+            SelItem? bestDatum = null;
+            foreach (var d in datumItems)
+            {
+                if (d == null || !d.IsValid) continue;
+                if (d.Kind == DatumKind.Axis && f.DatumAxis)
+                {
+                    var span = DatumGeometry.AxisSpan(d, hitRadius * 1.15, around);
+                    var (ax, ay, _) = cam.Project(span.A);
+                    var (bx, by, _) = cam.Project(span.B);
+                    if (!double.IsFinite(ax) || !double.IsFinite(ay) || !double.IsFinite(bx) || !double.IsFinite(by)) continue;
+                    var dist = DistToSegment2D(x, y, ax, ay, bx, by, out _);
+                    if (dist <= 6 && dist < best)
+                    {
+                        best = dist;
+                        bestDatum = SelItem.DatumAxis(d.Id, d.Origin);
+                    }
+                }
+                else if (d.Kind == DatumKind.Point && f.DatumPoint)
+                {
+                    var (px, py, _) = cam.Project(d.Origin);
+                    if (!double.IsFinite(px) || !double.IsFinite(py)) continue;
+                    var dist = Math.Sqrt((px - x) * (px - x) + (py - y) * (py - y));
+                    if (dist <= 9 && dist < best)
+                    {
+                        best = dist;
+                        bestDatum = SelItem.DatumPoint(d.Id, d.Origin);
+                    }
+                }
+            }
+            if (bestDatum != null) return bestDatum;
+        }
+        if (f.Plane || f.DatumPlane)
         {
             double bestT = double.PositiveInfinity;
             SelItem? best = null;
-            foreach (var p in planes)
+            if (f.Plane && planes.Count > 0)
             {
-                var t = Vec.RayPlaneT(p.Frame, ray.O, ray.D);
-                if (t == null || t < 0) continue;
-                var w = Vec.Add(ray.O, Vec.Scale(ray.D, t.Value));
-                var d = Vec.Sub(w, p.Frame.O);
-                if (Math.Abs(Vec.Dot(d, p.Frame.X)) > p.Half || Math.Abs(Vec.Dot(d, p.Frame.Y)) > p.Half) continue;
-                // Prefer planes seen edge-on less; only take them when in front of the model.
-                if (t < bestT && t < hitDist + 1e-6) { best = p.Item; bestT = t.Value; }
+                foreach (var p in planes)
+                {
+                    var t = Vec.RayPlaneT(p.Frame, ray.O, ray.D);
+                    if (t == null || t < 0) continue;
+                    var w = Vec.Add(ray.O, Vec.Scale(ray.D, t.Value));
+                    var d = Vec.Sub(w, p.Frame.O);
+                    if (Math.Abs(Vec.Dot(d, p.Frame.X)) > p.Half || Math.Abs(Vec.Dot(d, p.Frame.Y)) > p.Half) continue;
+                    // Prefer planes seen edge-on less; only take them when in front of the model.
+                    if (t < bestT && t < hitDist + 1e-6) { best = p.Item; bestT = t.Value; }
+                }
+            }
+            if (f.DatumPlane && session.Store.Doc.Datums is { Count: > 0 } planeDatums)
+            {
+                var half = DatumVisuals.DisplayHalf(session.Bbox);
+                var center = DatumVisuals.CenterOf(session.Bbox);
+                foreach (var d in planeDatums)
+                {
+                    if (d == null || !d.IsValid || d.Kind != DatumKind.Plane) continue;
+                    var frame = DatumGeometry.PlaneFrame(d, center);
+                    var t = Vec.RayPlaneT(frame, ray.O, ray.D);
+                    if (t == null || t < 0) continue;
+                    var w = Vec.Add(ray.O, Vec.Scale(ray.D, t.Value));
+                    var local = Vec.Sub(w, frame.O);
+                    if (Math.Abs(Vec.Dot(local, frame.X)) > half || Math.Abs(Vec.Dot(local, frame.Y)) > half) continue;
+                    if (t < bestT && t < hitDist + 1e-6)
+                    {
+                        best = SelItem.DatumPlane(d.Id, w);
+                        bestT = t.Value;
+                    }
+                }
             }
             if (best != null) return best;
         }
