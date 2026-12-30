@@ -104,13 +104,18 @@ internal sealed class ThreeDViewport : Control
     private bool pointerIn;
     private long wheelT = -100000;
     private double wheelX = -1000, wheelY = -1000;
-    // Wheel notches are queued here and spent a slice per drawn frame instead of one jump per
-    // notch: a spin that arrives faster than the frames used to apply every notch in one message
-    // loop pass, which read as one big leap followed by a stall.
-    private double wheelPending;
+    // Wheel notches only move a target; the drawn frames chase it with an exponential approach, so one
+    // notch is a short continuous ramp instead of a handful of equal steps. That is what makes a slow
+    // spin read as smooth zoom rather than as ticking.
+    private double wheelTarget;
+    private double wheelShown;
+    private long wheelFrameT;
+    private const double WheelTauMs = 55;
     // Camera distance at the last zoom-to-fit: annotation text is sized against it so labels grow and
     // shrink with the part instead of keeping a fixed on-screen size (the user asked for the former).
     private double annoBaseDist = -1;
+    // Overlay projections are made with this copy of the camera, set to the published frame's state.
+    private readonly Camera overlayCamera = new();
     private double originPx;
     private AnnotationDrag? annotationDrag;
     private int hoverAnnotation = -1;
@@ -347,7 +352,7 @@ internal sealed class ThreeDViewport : Control
         if (renderer.PumpActive) renderer.RequestRender();
         else renderer.Frame(NowMs());
         if (!renderer.Camera.Animating && !renderer.Dirty && kind == GestureKind.None
-            && Math.Abs(wheelPending) < 1e-4)
+            && Math.Abs(wheelTarget - wheelShown) < 2e-4)
             loop.Enabled = false;
     }
 
@@ -933,10 +938,28 @@ internal sealed class ThreeDViewport : Control
     /// view is zoomed in or out, clamped so a detail zoom does not turn the labels into billboards
     /// and a far zoom keeps them readable.
     /// </summary>
+    /// <summary>
+    /// Camera for the overlays laid over the bitmap: the one the published frame was drawn with. The
+    /// pump runs one frame ahead of the host, so projecting labels with the live camera made them swim
+    /// against the part while zooming (the user's "the dimension lags half a beat").
+    /// </summary>
+    private Camera OverlayCam()
+    {
+        var live = renderer.Camera;
+        overlayCamera.Width = live.Width;
+        overlayCamera.Height = live.Height;
+        overlayCamera.Fov = live.Fov;
+        overlayCamera.SceneRadius = live.SceneRadius;
+        overlayCamera.SceneBounds = live.SceneBounds;
+        overlayCamera.SetState(renderer.PublishedCamera ?? live.State());
+        return overlayCamera;
+    }
+
     private float AnnoScale()
     {
-        var baseDist = annoBaseDist > 0 ? annoBaseDist : renderer.Camera.Distance;
-        var ratio = baseDist / Math.Max(1e-9, renderer.Camera.Distance);
+        var cam = OverlayCam();
+        var baseDist = annoBaseDist > 0 ? annoBaseDist : cam.Distance;
+        var ratio = baseDist / Math.Max(1e-9, cam.Distance);
         if (!double.IsFinite(ratio)) return 1f;
         return (float)Math.Clamp(ratio, 0.65, 2.6);
     }
@@ -945,7 +968,8 @@ internal sealed class ThreeDViewport : Control
     {
         var model = ShowPmi ? pmiWorldModel : null;
         if (model == null || model.Texts.Count == 0) return;
-        var vp = renderer.Camera.ViewProj();
+        var camera = OverlayCam();
+        var vp = camera.ViewProj();
         var scale = AnnoScale();
         var font = ChromeStyle.Ui(14f * scale);
         var fg = ThreeDTheme.Color("--warning");
@@ -959,7 +983,7 @@ internal sealed class ThreeDViewport : Control
             var p = text.Position;
             var clipW = vp[3] * p.X + vp[7] * p.Y + vp[11] * p.Z + vp[15];
             if (clipW <= 1e-6) continue;
-            var (sx, sy, depth) = renderer.Camera.Project(p, vp);
+            var (sx, sy, depth) = camera.Project(p, vp);
             if (!double.IsFinite(sx) || !double.IsFinite(sy) || depth < -1 || depth > 1) continue;
             if (sx < -200 || sx > width + 200 || sy < -80 || sy > height + 80) continue;
             var label = text.Text.Replace('\r', ' ').Replace('\n', ' ').Trim();
@@ -984,7 +1008,7 @@ internal sealed class ThreeDViewport : Control
     private void PaintMeasureAnnotations(UiGraphics g, float width, float height)
     {
         var doc = session.Store.Doc;
-        var camera = renderer.Camera;
+        var camera = OverlayCam();
         var color = ThreeDTheme.Color("--selection");
         var scale = AnnoScale();
         var font = ChromeStyle.Ui(14f * scale);
@@ -1024,7 +1048,7 @@ internal sealed class ThreeDViewport : Control
         var doc = session.Store.Doc;
         var annotations = doc.MeasureAnnotations;
         if (annotations is not { Count: > 0 }) return list;
-        var camera = renderer.Camera;
+        var camera = OverlayCam();
         var vp = camera.ViewProj();
         bool Project(Vec3 p, out PointF q)
         {
@@ -2641,32 +2665,48 @@ internal sealed class ThreeDViewport : Control
         var k = (ModifierKeys & Keys.Control) != 0 ? 0.01 : 0.0012;
         // Anchored once per burst: the zoom then keeps pulling towards the point where the spin
         // started, so a fast spin does not chase the cursor across the model.
-        if (Math.Abs(wheelPending) < 1e-6)
+        if (Math.Abs(wheelTarget - wheelShown) < 1e-6)
         {
             wheelX = x;
             wheelY = y;
         }
-        wheelPending = Math.Clamp(wheelPending + dy * k, -0.9, 0.9);
+        wheelTarget = Math.Clamp(wheelTarget + dy * k, -0.9, 0.9);
+        wheelFrameT = 0;
         // The frames this still owes are drawn by Tick, which keeps running while it is non-zero.
         if (!loop.Enabled) loop.Start();
         if (wProf)
         {
             var ms = (swAll!.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            WheelProfLine($"wheel delta={e.Delta} pick={pick:F2} handler={ms:F2} queued={wheelPending:F4}");
+            WheelProfLine($"wheel delta={e.Delta} pick={pick:F2} handler={ms:F2} remaining={wheelTarget - wheelShown:F4}");
         }
     }
 
     /// <summary>
-    /// Spends one frame's slice of the queued wheel zoom. A slice is capped so one notch becomes a
-    /// short ramp of three or four frames instead of a single 24 percent leap, and a burst of
-    /// notches is drained a slice at a time instead of all at once.
+    /// Moves the camera one frame closer to the wheel target. An exponential approach spreads a notch
+    /// over a few continuous frames and lets a burst catch up quickly, while the per-frame step stays
+    /// capped so a big number of notches never lands in one visible jump.
     /// </summary>
     private void PumpWheelZoom()
     {
-        if (Math.Abs(wheelPending) < 1e-4) return;
-        var take = Math.Clamp(wheelPending, -0.09, 0.09);
-        wheelPending -= take;
-        renderer.Camera.ZoomAt(Math.Exp(take), wheelX, wheelY);
+        var remaining = wheelTarget - wheelShown;
+        if (Math.Abs(remaining) < 2e-4)
+        {
+            wheelShown = wheelTarget;
+            wheelFrameT = 0;
+            return;
+        }
+        var now = (long)NowMs();
+        var dt = wheelFrameT > 0 ? Math.Clamp(now - wheelFrameT, 1, 60) : 16.0;
+        wheelFrameT = now;
+        var step = Math.Clamp(remaining * (1 - Math.Exp(-dt / WheelTauMs)), -0.12, 0.12);
+        if (Math.Abs(step) < 1e-6)
+        {
+            wheelShown = wheelTarget;
+            wheelFrameT = 0;
+            return;
+        }
+        wheelShown += step;
+        renderer.Camera.ZoomAt(Math.Exp(step), wheelX, wheelY);
         RestartSettle(SETTLE_WHEEL_MS);
         if (!loop.Enabled) loop.Start();
     }

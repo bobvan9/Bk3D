@@ -71,13 +71,13 @@ internal static class MeasureToolInfo
     public static PickFilter Filter(MeasureTool tool) => tool switch
     {
         MeasureTool.PointToPoint => new PickFilter { Vertex = true },
-        MeasureTool.PointToLine => new PickFilter { Vertex = true, Edge = true },
-        MeasureTool.PointToFace => new PickFilter { Vertex = true, PlanarOnly = true },
-        MeasureTool.LineToLine => new PickFilter { Edge = true },
-        MeasureTool.LineToFace => new PickFilter { Edge = true, PlanarOnly = true, LinearOnly = true },
-        MeasureTool.FaceToFace => new PickFilter { PlanarOnly = true },
+        MeasureTool.PointToLine => new PickFilter { Vertex = true, Edge = true, DatumAxis = true },
+        MeasureTool.PointToFace => new PickFilter { Vertex = true, PlanarOnly = true, DatumPlane = true },
+        MeasureTool.LineToLine => new PickFilter { Edge = true, DatumAxis = true },
+        MeasureTool.LineToFace => new PickFilter { Edge = true, PlanarOnly = true, LinearOnly = true, DatumAxis = true, DatumPlane = true },
+        MeasureTool.FaceToFace => new PickFilter { PlanarOnly = true, DatumPlane = true },
         MeasureTool.Radius or MeasureTool.Diameter => new PickFilter { Face = true, Edge = true, RadiusOnly = true },
-        MeasureTool.Angle => new PickFilter { Edge = true, PlanarOnly = true, LinearOnly = true },
+        MeasureTool.Angle => new PickFilter { Edge = true, PlanarOnly = true, LinearOnly = true, DatumAxis = true, DatumPlane = true },
         _ => new PickFilter(),
     };
 
@@ -223,15 +223,29 @@ internal sealed class MeasureToolPanel : PropertyPanel
                     Units.FormatNumber(p.X / u.Scale, dec), Units.FormatNumber(p.Y / u.Scale, dec), Units.FormatNumber(p.Z / u.Scale, dec));
                 return new SelBoxItem { Item = it, Data = it, Label = label };
             }
+            case SelKinds.DatumAxis:
+                return new SelBoxItem { Item = it, Data = it, Label = Loc.F("{0} {1}", Loc.T("Datum Axis"), it.Name) };
+            case SelKinds.DatumPlane:
+                return new SelBoxItem { Item = it, Data = it, Label = Loc.F("{0} {1}", Loc.T("Datum Plane"), it.Name) };
             default:
                 return null;
         }
+    }
+
+    private DatumEntity? DatumOf(SelItem it)
+    {
+        if (!SelItem.IsDatumKind(it.Kind)) return null;
+        if (app.Store.Doc.Datums is not { } list) return null;
+        foreach (var d in list)
+            if (d.Id == it.Name && d.IsValid) return d;
+        return null;
     }
 
     private Vec3? NormalOf(SelItem it)
     {
         if (it.Kind == SelKinds.Face && it.Index >= 0 && it.Index < app.Faces.Count) return app.Faces[it.Index].Normal;
         if (it.Kind == SelKinds.SectionFace) return app.SectionFaceOf(it)?.Normal;
+        if (it.Kind == SelKinds.DatumPlane) return DatumOf(it)?.Direction;
         return null;
     }
 
@@ -239,6 +253,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
     {
         if (it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count) return app.Edges[it.Index].Dir;
         if (it.Kind == SelKinds.SectionEdge) return app.SectionEdgeOf(it)?.Dir;
+        if (it.Kind == SelKinds.DatumAxis) return DatumOf(it)?.Direction;
         return null;
     }
 
@@ -302,6 +317,16 @@ internal sealed class MeasureToolPanel : PropertyPanel
                 MeasureTool.Angle => NormalOf(it) != null,
                 _ => false,
             };
+        }
+        if (it.Kind == SelKinds.DatumAxis)
+        {
+            if (DirOf(it) == null) return false;
+            return tool is MeasureTool.PointToLine or MeasureTool.LineToLine or MeasureTool.LineToFace or MeasureTool.Angle;
+        }
+        if (it.Kind == SelKinds.DatumPlane)
+        {
+            if (NormalOf(it) == null) return false;
+            return tool is MeasureTool.PointToFace or MeasureTool.LineToFace or MeasureTool.FaceToFace or MeasureTool.Angle;
         }
         return false;
     }
@@ -532,6 +557,16 @@ internal sealed class MeasureToolPanel : PropertyPanel
     private bool EdgeGeom(SelItem it, out Vec3 point, out Vec3 dir, out Vec3 mid)
     {
         point = default; dir = default; mid = default;
+        if (it.Kind == SelKinds.DatumAxis)
+        {
+            // A datum axis is an infinite line: the segment used by the layout is just long enough to
+            // behave like one next to the part.
+            if (DatumOf(it) is not { } datum || datum.Direction is not Vec3 adir || !UnitDir(adir, out dir)) return false;
+            var half = Math.Max(1.0, DatumVisuals.DisplayHalf(app.BBox) * 4);
+            point = datum.Origin;
+            mid = datum.Origin;
+            return Finite(point);
+        }
         Vec3 a, b, m;
         if (it.Kind == SelKinds.Edge && it.Index >= 0 && it.Index < app.Edges.Count)
         {
@@ -553,6 +588,13 @@ internal sealed class MeasureToolPanel : PropertyPanel
     private bool FaceGeom(SelItem it, out Vec3 point, out Vec3 normal, out Vec3 center)
     {
         point = default; normal = default; center = default;
+        if (it.Kind == SelKinds.DatumPlane)
+        {
+            if (DatumOf(it) is not { } datum || datum.Direction is not Vec3 dnormal || !UnitDir(dnormal, out normal)) return false;
+            point = datum.Origin;
+            center = datum.Origin;
+            return Finite(point);
+        }
         if (it.Kind == SelKinds.SectionFace)
         {
             if (app.SectionFaceOf(it) is not { } sf) return false;
@@ -567,6 +609,127 @@ internal sealed class MeasureToolPanel : PropertyPanel
         point = f.Frame?.O ?? f.Center;
         center = Finite(f.Center) ? f.Center : point;
         return Finite(point) && Finite(center);
+    }
+
+    /// <summary>
+    /// Distance, and the pair of points a leader spans, between a point, an infinite line or a plane
+    /// read off the selected items. Used when a datum axis or plane takes part, because the kernel's
+    /// measure targets only exist for the model's own faces, edges and vertices.
+    /// </summary>
+    private bool DatumMeasure(SelItem a, SelItem b, out double distance, out Vec3 p1, out Vec3 p2)
+    {
+        distance = 0;
+        p1 = p2 = default;
+        if (!GeomOf(a, out var ao, out var ad, out var aPoint) || !GeomOf(b, out var bo, out var bd, out var bPoint))
+            return false;
+        var aPlane = !aPoint && NormalOf(a) != null;
+        var bPlane = !bPoint && NormalOf(b) != null;
+        var aLine = !aPoint && !aPlane;
+        var bLine = !bPoint && !bPlane;
+        if (aPoint && bPoint)
+        {
+            p1 = ao; p2 = bo;
+        }
+        else if (aPoint && bLine)
+        {
+            p1 = ao;
+            p2 = bo + bd * Vec.Dot(ao - bo, bd);
+        }
+        else if (bPoint && aLine)
+        {
+            p1 = ao + ad * Vec.Dot(bo - ao, ad);
+            p2 = bo;
+        }
+        else if (aPoint && bPlane)
+        {
+            p1 = ao;
+            p2 = ao - bd * Vec.Dot(ao - bo, bd);
+        }
+        else if (bPoint && aPlane)
+        {
+            p1 = bo - ad * Vec.Dot(bo - ao, ad);
+            p2 = bo;
+        }
+        else if (aLine && bLine)
+        {
+            var cross = Vec.Cross(ad, bd);
+            var denom = Vec.Dot(cross, cross);
+            if (denom > 1e-12)
+            {
+                var w0 = ao - bo;
+                var bdot = Vec.Dot(ad, bd);
+                var d0 = Vec.Dot(ad, w0);
+                var e0 = Vec.Dot(bd, w0);
+                p1 = ao + ad * ((bdot * e0 - d0) / denom);
+                p2 = bo + bd * ((e0 - bdot * d0) / denom);
+            }
+            else
+            {
+                // Parallel: the second line's origin projected onto the first.
+                p1 = ao + ad * Vec.Dot(bo - ao, ad);
+                p2 = bo;
+            }
+        }
+        else if (aLine && bPlane)
+        {
+            var denom = Vec.Dot(ad, bd);
+            if (Math.Abs(denom) < 1e-9)
+            {
+                p1 = ao;
+                p2 = ao - bd * Vec.Dot(ao - bo, bd);
+            }
+            else
+            {
+                p1 = p2 = ao + ad * (Vec.Dot(bo - ao, bd) / denom);
+            }
+        }
+        else if (bLine && aPlane)
+        {
+            var denom = Vec.Dot(bd, ad);
+            if (Math.Abs(denom) < 1e-9)
+            {
+                p1 = bo - ad * Vec.Dot(bo - ao, ad);
+                p2 = bo;
+            }
+            else
+            {
+                p1 = p2 = bo + bd * (Vec.Dot(ao - bo, ad) / denom);
+            }
+        }
+        else if (aPlane && bPlane)
+        {
+            var cross = Vec.Cross(ad, bd);
+            if (Vec.Dot(cross, cross) > 1e-12) return false;
+            p1 = bo;
+            p2 = bo - ad * Vec.Dot(bo - ao, ad);
+        }
+        else return false;
+        if (!Finite(p1) || !Finite(p2)) return false;
+        distance = Vec.Dist(p1, p2);
+        return double.IsFinite(distance);
+    }
+
+    /// <summary>Origin and direction of a point (direction unused), a line or a plane.</summary>
+    private bool GeomOf(SelItem it, out Vec3 origin, out Vec3 dir, out bool isPoint)
+    {
+        origin = default; dir = default; isPoint = false;
+        if (it.Kind is SelKinds.Vertex or SelKinds.SectionVertex)
+        {
+            origin = it.Kind == SelKinds.Vertex ? it.P : (app.SectionVertexOf(it)?.P ?? it.P);
+            isPoint = true;
+            return Finite(origin);
+        }
+        if (NormalOf(it) is Vec3 n && UnitDir(n, out dir))
+        {
+            if (FaceGeom(it, out origin, out _, out _)) return true;
+            if (DatumOf(it)?.Origin is Vec3 o) { origin = o; return Finite(origin); }
+        }
+        if (EdgeGeom(it, out _, out dir, out var mid))
+        {
+            origin = mid;
+            return Finite(origin);
+        }
+        return false;
     }
 
     private static bool UnitDir(Vec3 v, out Vec3 unit)
@@ -767,8 +930,8 @@ internal sealed class MeasureToolPanel : PropertyPanel
             }
             else if (tool is MeasureTool.PointToFace or MeasureTool.LineToFace)
             {
-                var faceItem = a.Kind == SelKinds.Face || a.Kind == SelKinds.SectionFace ? a : b;
-                var otherItem = a.Kind == SelKinds.Face || a.Kind == SelKinds.SectionFace ? b : a;
+                var faceItem = a.Kind == SelKinds.Face || a.Kind == SelKinds.SectionFace || a.Kind == SelKinds.DatumPlane ? a : b;
+                var otherItem = ReferenceEquals(faceItem, a) ? b : a;
                 Vec3? onEntity = null;
                 if (FaceGeom(faceItem, out var origin, out var n, out _))
                 {
@@ -776,15 +939,14 @@ internal sealed class MeasureToolPanel : PropertyPanel
                         onEntity = otherItem.Kind == SelKinds.SectionVertex
                             ? (app.SectionVertexOf(otherItem)?.P ?? otherItem.P)
                             : otherItem.P;
-                    else if (tool == MeasureTool.LineToFace)
+                    else if (tool == MeasureTool.LineToFace && EdgeGeom(otherItem, out var lp, out var ld, out var lm))
                     {
-                        if (otherItem.Kind == SelKinds.Edge && otherItem.Index >= 0 && otherItem.Index < app.Edges.Count)
-                        {
-                            var e = app.Edges[otherItem.Index];
-                            onEntity = NearestOnEdgeToPlane(e.A, e.B, e.Mid, origin, n);
-                        }
-                        else if (otherItem.Kind == SelKinds.SectionEdge && app.SectionEdgeOf(otherItem) is { } se)
-                            onEntity = NearestOnEdgeToPlane(se.A, se.B, se.Mid, origin, n);
+                        // A line that crosses the plane touches it, so the distance is zero there; a
+                        // parallel line is measured at its middle.
+                        var denom = Vec.Dot(ld, n);
+                        onEntity = Math.Abs(denom) > 1e-9
+                            ? lp + ld * (Vec.Dot(Vec.Sub(origin, lp), n) / denom)
+                            : lm;
                     }
                     if (onEntity is Vec3 p)
                     {
@@ -811,7 +973,21 @@ internal sealed class MeasureToolPanel : PropertyPanel
             {
                 var ta = TargetOf(a);
                 var tb = TargetOf(b);
-                if (ta != null && tb != null)
+                // A datum plane or axis has no build target under it, so the pair is measured from the
+                // geometry the datum states.
+                if ((ta == null || tb == null) && (DatumOf(a) != null || DatumOf(b) != null)
+                    && DatumMeasure(a, b, out var dd, out var dp1, out var dp2))
+                {
+                    rows.Add(("Distance", L(dd)));
+                    var dv = dp2 - dp1;
+                    rows.Add(("dX, dY, dZ", Xyz(new Vec3(Math.Abs(dv.X), Math.Abs(dv.Y), Math.Abs(dv.Z)))));
+                    if (tool is MeasureTool.LineToLine or MeasureTool.FaceToFace && AngleOf(a, b) is double dang)
+                        rows.Add(("Angle", Units.FormatNumber(dang, 2) + "°"));
+                    ShowLeader(dp1, dp2);
+                    if (dd > 1e-9)
+                        candidate = new MeasureAnnotation { Kind = MeasureAnnotationKind.Distance, Value = dd, A = dp1, B = dp2 };
+                }
+                else if (ta != null && tb != null)
                 {
                     try
                     {

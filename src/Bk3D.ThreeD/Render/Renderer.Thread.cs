@@ -54,11 +54,25 @@ public sealed partial class Renderer
         public uint[] Px = Array.Empty<uint>();
     }
 
-    private sealed record FrameRef(FrameSlot Buf, int W, int H);
+    private sealed record FrameRef(FrameSlot Buf, int W, int H, CameraState Cam);
 
     /// <summary>Whether a pump thread owns the frames. A host that paints from <see cref="Pixels"/>
     /// has to keep driving <see cref="Frame"/> itself while this is false.</summary>
     public bool PumpActive => _pump is not null;
+
+    /// <summary>
+    /// The camera the newest published frame was drawn with. Overlay text and dimensions belong to the
+    /// bitmap, not to the live camera: projecting them with the live camera (which runs ahead of the
+    /// pump) made labels swim against the part while zooming.
+    /// </summary>
+    public CameraState? PublishedCamera
+    {
+        get
+        {
+            if (_pump is null) return Camera.State();
+            lock (_pubLock) return _frame?.Cam;
+        }
+    }
 
     /// <summary>Size of the newest published frame, which is what a host blits.</summary>
     public int PublishedWidth => _pump is null ? _outW : Volatile.Read(ref _pubW);
@@ -217,9 +231,10 @@ public sealed partial class Renderer
             Array.Copy(_outPixels, 0, s.Px, 0, n);
         }
         _slot = _next;
+        var cam = Camera.State();
         lock (_pubLock)
         {
-            _frame = new FrameRef(s, _outW, _outH);
+            _frame = new FrameRef(s, _outW, _outH, cam);
             Volatile.Write(ref _pubW, _outW);
             Volatile.Write(ref _pubH, _outH);
         }
@@ -231,16 +246,17 @@ public sealed partial class Renderer
     /// finished landing in it. Used by the pipelined readback, whose data for frame N arrives during
     /// frame N+1, so the slot goes up then instead of at the end of this frame.
     /// </summary>
-    private void PublishSlot(int index)
+    private void PublishSlot(int index, CameraState? cam = null)
     {
         var n = _outW * _outH;
         if (n <= 0 || index < 0 || index >= _slots.Length) return;
         var s = _slots[index];
         if (s.Px.Length != n) return;
         _slot = index;
+        cam ??= Camera.State();
         lock (_pubLock)
         {
-            _frame = new FrameRef(s, _outW, _outH);
+            _frame = new FrameRef(s, _outW, _outH, cam);
             Volatile.Write(ref _pubW, _outW);
             Volatile.Write(ref _pubH, _outH);
         }

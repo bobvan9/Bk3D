@@ -31,6 +31,9 @@ public sealed partial class Renderer
     private int _rbPendingRing;
     private uint[]? _rbPendingPixels;
     private int _rbPendingSlot;
+    // The camera that frame was drawn with: it is published together with the pixels, so overlays
+    // projected for that frame line up with it.
+    private CameraState? _rbPendingCam;
 
     /// <summary>Set by a frame that deferred its own publication, so DrawCore leaves the published
     /// frame alone instead of swapping in a slot whose pixels are still on the device.</summary>
@@ -122,11 +125,12 @@ public sealed partial class Renderer
                     return true;
                 }
                 _rbPendingValid = false;
-                PublishSlot(_rbPendingSlot);
+                PublishSlot(_rbPendingSlot, _rbPendingCam);
             }
             _rbPendingRing = gpu.BeginReadbackPipelined();
             _rbPendingPixels = _outPixels;
             _rbPendingSlot = _next;
+            _rbPendingCam = Camera.State();
             _rbPendingValid = true;
             _skipPublish = true;
             GpuComposited = true;
