@@ -169,8 +169,8 @@ internal sealed partial class ThreeDWorkspace
                 var ry = y;
                 D(g2 =>
                 {
-                    ChromeStyle.Fill(g2, new RectangleF(x, ry, 32, 32), 7, ThreeDTheme.Color("--accent"));
-                    ChromeStyle.Icon(g2, ThreeDIcon("part"), new RectangleF(x + 5, ry + 5, 22, 22), ThreeDTheme.Color("--accent-text"));
+                    ChromeStyle.Fill(g2, new RectangleF(x, ry, 32, 32), 7, AppIcon.TrayDarkPurple);
+                    ChromeStyle.Icon(g2, ThreeDIcon("part"), new RectangleF(x + 5, ry + 5, 22, 22), Color.White);
                     ChromeStyle.Text(g2, "3D", ChromeStyle.Ui(20, bold: true), ThreeDTheme.Color("--text"),
                         new RectangleF(x + 42, ry, innerW - 42, 32));
                 });

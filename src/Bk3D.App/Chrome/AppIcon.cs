@@ -105,8 +105,8 @@ internal static class AppIcon
             (int)Math.Round(255.0 + t * (target.B - 255.0)));
     }
 
-    /// <summary>Draws the clover mark; the tray variant uses the purple notification-area colours.</summary>
-    public static void Draw(UiGraphics g, RectangleF box, bool tray = false)
+    /// <summary>Draws the clover mark in the brand purple (petals keep the light/dark contrast).</summary>
+    public static void Draw(UiGraphics g, RectangleF box)
     {
         if (box.Width <= 0 || box.Height <= 0) return;
         var k = Math.Min(box.Width / ViewBoxWidth, box.Height / ViewBoxHeight);
@@ -116,16 +116,21 @@ internal static class AppIcon
         var state = g.Save();
         g.TranslateTransform(x, y);
         g.ScaleTransform(k, k);
-        foreach (var layer in tray ? TrayLayers : Layers) g.Context.DrawGeometry(layer.Brush, null, layer.Geometry);
+        foreach (var layer in TrayLayers) g.Context.DrawGeometry(layer.Brush, null, layer.Geometry);
         g.Restore(state);
     }
 
+    /// <summary>Green petal -> brand purple: the lighter green takes the lavender, the darker one the deep violet.</summary>
     private static IconLayer[] BuildTrayLayers() =>
         Layers.Select(layer =>
-            layer.Brush is System.Windows.Media.SolidColorBrush brush
-            && brush.Color.G > brush.Color.R && brush.Color.G > brush.Color.B
-                ? new IconLayer(layer.Geometry, CreateBrush(TrayDarkPurple.R, TrayDarkPurple.G, TrayDarkPurple.B))
-                : layer).ToArray();
+        {
+            if (layer.Brush is not System.Windows.Media.SolidColorBrush brush) return layer;
+            var c = brush.Color;
+            if (c.G <= c.R || c.G <= c.B) return layer;
+            var light = c.R + c.G + c.B > 380;
+            var target = light ? TrayLightPurple : TrayDarkPurple;
+            return new IconLayer(layer.Geometry, CreateBrush(target.R, target.G, target.B));
+        }).ToArray();
 
     private static IconLayer CreateLayer(string path, byte r, byte g, byte b)
     {

@@ -384,7 +384,7 @@ internal sealed class MenuPopup : Form
         using (var brush = new LinearGradientBrush(brand, washA, washB, 0f))
             ChromeStyle.Fill(g, brand, 8, brush);
         ChromeStyle.Stroke(g, brand, 8, ModuleTheme.Mix(surface, TrayPurple, dark ? 0.55f : 0.34f));
-        AppIcon.Draw(g, new RectangleF(brand.X + 10, brand.Y + 9, 26, 26), tray: true);
+        AppIcon.Draw(g, new RectangleF(brand.X + 10, brand.Y + 9, 26, 26));
         ChromeStyle.Text(g, "Bk3D", ChromeStyle.Ui(15, bold: true), AccentInk(TrayPurple),
             new RectangleF(brand.X + 45, brand.Y, 100, brand.Height));
         var gear = TraySettingsRect(w);
