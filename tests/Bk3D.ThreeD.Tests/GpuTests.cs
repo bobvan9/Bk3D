@@ -108,10 +108,21 @@ public class GpuTests
             var pixels = new uint[64 * 64];
             gpu.Readback(pixels);
             // Blue holds 0.5 throughout, so only the red/green halves may differ: that is the byte order.
-            Assert.Equal(0xFF000080u, pixels[0]);              // top left
-            Assert.Equal(0xFFFF0080u, pixels[63]);              // top right
-            Assert.Equal(0xFF00FF80u, pixels[63 * 64]);         // bottom left
-            Assert.Equal(0xFFFFFF80u, pixels[64 * 64 - 1]);     // bottom right
+            // Halfway between two UNORM bytes is a tie each rasteriser may break either way (AMD lands
+            // on 0x80, NVIDIA on 0x7F), so the corners are compared within one step per channel.
+            AssertClose(0xFF000080u, pixels[0]);              // top left
+            AssertClose(0xFFFF0080u, pixels[63]);              // top right
+            AssertClose(0xFF00FF80u, pixels[63 * 64]);         // bottom left
+            AssertClose(0xFFFFFF80u, pixels[64 * 64 - 1]);     // bottom right
         }
+    }
+
+    private static void AssertClose(uint expected, uint actual)
+    {
+        static int Step(uint a, uint b, int shift) =>
+            Math.Abs((int)((a >> shift) & 0xFF) - (int)((b >> shift) & 0xFF));
+        Assert.True(Step(expected, actual, 0) <= 1 && Step(expected, actual, 8) <= 1 &&
+                    Step(expected, actual, 16) <= 1 && Step(expected, actual, 24) == 0,
+            $"expected {expected:X8} within one step but was {actual:X8}");
     }
 }

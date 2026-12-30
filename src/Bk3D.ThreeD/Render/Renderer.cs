@@ -634,6 +634,7 @@ public sealed partial class Renderer
     {
         if (Lost) return;
         PromoteFrame();
+        _skipPublish = false;
         if (_pump is not null) BeginSlot();
         else
         {
@@ -685,7 +686,7 @@ public sealed partial class Renderer
         }
         // A pumped host paints the published buffer, not these arrays, which it may not read while
         // the next frame is being written into them.
-        if (_pump is not null) Publish();
+        if (_pump is not null && !_skipPublish) Publish();
         if (profComposite != 0) RecordProfLocked(started, profFaces, profComposite, System.Diagnostics.Stopwatch.GetTimestamp());
     }
 

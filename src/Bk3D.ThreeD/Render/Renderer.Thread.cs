@@ -38,6 +38,7 @@ public sealed partial class Renderer
     private FrameRef? _frame;
     private int _slot, _pubW, _pubH;
     private int _next = -1;
+    private int _draw = -1;
     private bool _awaitPublish;
     private volatile bool _warmGpu;
 
@@ -189,7 +190,11 @@ public sealed partial class Renderer
     {
         var n = _outW * _outH;
         if (n <= 0) { _next = -1; return; }
-        var i = (_slot + 1) % _slots.Length;
+        // Advances on the drawing ring, not the published slot: a frame that defers its publication
+        // (pipelined readback) leaves _slot where it is, and drawing into the published slot's array
+        // again would overwrite the picture the host is reading.
+        var i = (_draw + 1) % _slots.Length;
+        _draw = i;
         var s = _slots[i];
         if (s.Px.Length != n) s.Px = new uint[n];
         _outPixels = s.Px;
@@ -212,6 +217,27 @@ public sealed partial class Renderer
             Array.Copy(_outPixels, 0, s.Px, 0, n);
         }
         _slot = _next;
+        lock (_pubLock)
+        {
+            _frame = new FrameRef(s, _outW, _outH);
+            Volatile.Write(ref _pubW, _outW);
+            Volatile.Write(ref _pubH, _outH);
+        }
+        _published?.Set();
+    }
+
+    /// <summary>
+    /// Publishes a slot other than the one this frame is drawing into: the frame whose pixels the GPU
+    /// finished landing in it. Used by the pipelined readback, whose data for frame N arrives during
+    /// frame N+1, so the slot goes up then instead of at the end of this frame.
+    /// </summary>
+    private void PublishSlot(int index)
+    {
+        var n = _outW * _outH;
+        if (n <= 0 || index < 0 || index >= _slots.Length) return;
+        var s = _slots[index];
+        if (s.Px.Length != n) return;
+        _slot = index;
         lock (_pubLock)
         {
             _frame = new FrameRef(s, _outW, _outH);

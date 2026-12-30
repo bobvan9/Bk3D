@@ -158,6 +158,11 @@ internal sealed unsafe class GpuDevice : IDisposable
         dsv?.Dispose();
         target?.Dispose();
         staging?.Dispose();
+        stagingB?.Dispose();
+        stagingB = null;
+        ringBusy[0] = false;
+        ringBusy[1] = false;
+        ringNext = 0;
         stagingDepth?.Dispose();
         depthTex?.Dispose();
         ghostDsv?.Dispose();
@@ -272,6 +277,7 @@ internal sealed unsafe class GpuDevice : IDisposable
         if (target is null || staging is null) throw new InvalidOperationException("The target was released.");
         if (pixels.Length < Width * Height) throw new ArgumentException($"Need {Width * Height} pixels.", nameof(pixels));
 
+        ringBusy[0] = false;
         ctx.CopyResource(staging, target);
         var box = ctx.Map(staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
         try
@@ -285,6 +291,93 @@ internal sealed unsafe class GpuDevice : IDisposable
         {
             ctx.Unmap(staging, 0);
         }
+    }
+
+    // ---- pipelined readback ----
+    //
+    // The blocking Readback above waits for the frame to finish on the device before it copies a
+    // byte, which on a slow GPU is most of a drag frame. These two entry points split it: Begin
+    // copies the finished target into one of two staging textures and returns whose it is, and Try
+    // maps that staging with DoNotWait, so a frame that is not ready yet reports so instead of
+    // stalling the caller. The caller pairs this with its own publication ring: the frame begun now
+    // is collected one frame later, which is why it costs no wait at all.
+
+    private ID3D11Texture2D? stagingB;
+    private readonly bool[] ringBusy = new bool[2];
+    private int ringNext;
+
+    /// <summary>Hands the device a copy of the target for collection by a later frame.</summary>
+    public int BeginReadbackPipelined()
+    {
+        if (target is null || staging is null) throw new InvalidOperationException("The target was released.");
+        var ring = ringNext;
+        ringNext = (ring + 1) % ringBusy.Length;
+        var tex = RingTexture(ring);
+        ctx.CopyResource(tex, target);
+        ringBusy[ring] = true;
+        return ring;
+    }
+
+    /// <summary>
+    /// Collects a copy begun by <see cref="BeginReadbackPipelined"/> when the device has finished it.
+    /// False means "still drawing": nothing was written and the caller keeps waiting.
+    /// </summary>
+    public bool TryReadbackPipelined(int ring, Span<uint> pixels)
+    {
+        if (ring < 0 || ring >= ringBusy.Length || !ringBusy[ring]) return false;
+        if (pixels.Length < Width * Height) throw new ArgumentException($"Need {Width * Height} pixels.", nameof(pixels));
+        var tex = RingTexture(ring);
+        Vortice.Direct3D11.MappedSubresource box;
+        try
+        {
+            box = ctx.Map(tex, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.DoNotWait);
+        }
+        catch (Exception e) when (IsStillDrawing(e))
+        {
+            return false;
+        }
+        try
+        {
+            var basePtr = (byte*)box.DataPointer;
+            var pitch = (int)box.RowPitch;
+            for (var y = 0; y < Height; y++)
+                new ReadOnlySpan<uint>(basePtr + y * pitch, Width).CopyTo(pixels.Slice(y * Width, Width));
+        }
+        finally
+        {
+            ctx.Unmap(tex, 0);
+            ringBusy[ring] = false;
+        }
+        return true;
+    }
+
+    /// <summary>DXGI_ERROR_WAS_STILL_DRAWING, which a DoNotWait map reports as an exception.</summary>
+    private static bool IsStillDrawing(Exception e) =>
+        (uint)e.HResult == 0x887A000A;
+
+    private ID3D11Texture2D RingTexture(int ring)
+    {
+        if (ring == 0) return staging!;
+        stagingB ??= CreateStaging(Width, Height);
+        return stagingB;
+    }
+
+    private ID3D11Texture2D CreateStaging(int width, int height)
+    {
+        var desc = new Texture2DDescription
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Staging,
+            BindFlags = BindFlags.None,
+            CPUAccessFlags = CpuAccessFlags.Read,
+            MiscFlags = ResourceOptionFlags.None,
+        };
+        return device.CreateTexture2D(desc);
     }
 
     /// <summary>Starts the ghost depth from the opaque depth the face pass wrote, so a ghost pass

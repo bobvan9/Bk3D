@@ -24,6 +24,21 @@ public sealed partial class Renderer
 {
     private GpuResolvePass? _gpuResolve;
 
+    // Pipelined readback bookkeeping: the frame handed to the device last time, waiting to be
+    // collected. One in flight at a time, because a second copy would queue behind the first on the
+    // context anyway and only add latency.
+    private bool _rbPendingValid;
+    private int _rbPendingRing;
+    private uint[]? _rbPendingPixels;
+    private int _rbPendingSlot;
+
+    /// <summary>Set by a frame that deferred its own publication, so DrawCore leaves the published
+    /// frame alone instead of swapping in a slot whose pixels are still on the device.</summary>
+    private bool _skipPublish;
+
+    /// <summary>BK3D_PIPE=0 restores the blocking readback, the A/B this needs.</summary>
+    private readonly bool _pipeEnv = Environment.GetEnvironmentVariable("BK3D_PIPE") != "0";
+
     /// <summary>Set by the tests that read the raster arrays a composited frame no longer fills, which
     /// is the contract the software overlay passes depend on.</summary>
     internal bool GpuReadbackForced;
@@ -66,12 +81,48 @@ public sealed partial class Renderer
         {
             // Nothing to filter and nothing to smooth: the raster target is the frame, so this is the
             // one readback and the depth stays where it is.
-            gpu.Readback(_outPixels);
+            // The pipeline costs a frame of latency, so only a gesture takes it: while the pointer is
+            // dragging, frames arrive back to back and the next one collects this one. A frame asked
+            // for on its own (the first at a size, the one that ends a gesture, an export, a test)
+            // publishes immediately, because nothing would follow to collect it.
+            if (_pump is null || !_pipeEnv || !_interactive
+                || Volatile.Read(ref _pubW) != _outW || Volatile.Read(ref _pubH) != _outH)
+            {
+                gpu.Readback(_outPixels);
+                _rbPendingValid = false;
+                GpuComposited = true;
+                if (profAfterOverlay != 0)
+                    _profReadbackTicks = System.Diagnostics.Stopwatch.GetTimestamp() - profAfterOverlay;
+                return true;
+            }
+            // Pipelined: the frame handed over here is collected by the next frame, so neither pays
+            // the wait the blocking readback pays. A frame not yet finished leaves the picture as it
+            // was rather than stalling the drag.
+            if (_rbPendingValid && (_rbPendingPixels is null || _rbPendingPixels.Length < gpu.Width * gpu.Height))
+                _rbPendingValid = false;   // the target was resized under it; the frame is lost
+            if (_rbPendingValid)
+            {
+                if (!gpu.TryReadbackPipelined(_rbPendingRing, _rbPendingPixels))
+                {
+                    _skipPublish = true;
+                    GpuComposited = true;
+                    return true;
+                }
+                _rbPendingValid = false;
+                PublishSlot(_rbPendingSlot);
+            }
+            _rbPendingRing = gpu.BeginReadbackPipelined();
+            _rbPendingPixels = _outPixels;
+            _rbPendingSlot = _next;
+            _rbPendingValid = true;
+            _skipPublish = true;
             GpuComposited = true;
             if (profAfterOverlay != 0)
                 _profReadbackTicks = System.Diagnostics.Stopwatch.GetTimestamp() - profAfterOverlay;
             return true;
         }
+        // The resolve path below reads back what this frame drew, so nothing may still be in flight.
+        _rbPendingValid = false;
         _gpuResolve ??= new GpuResolvePass(gpu);
         gpu.ResizeResolve(_outW, _outH);
         if (ss == 2)
