@@ -85,6 +85,8 @@ public sealed partial class Renderer
     /// the whole 2x frame (a quarter of a second at 3244x2122).
     /// </summary>
     private bool _capMissingOnGpu;
+    /// <summary>Set when a frame went out without its cap and asked for the one that has it.</summary>
+    private bool _capRepairPending;
     private volatile bool _gpuUnavailable;
     private int _gpuThread = -1;
     private bool _gpuAttempted;
@@ -136,8 +138,38 @@ public sealed partial class Renderer
             }
         }
         if (GpuEdgeOverlay(mesh, clip)) _edgesOnGpu = true;
-        _capMissingOnGpu = HasSection && !_capOnGpu && !SectionCapHidden;
+        // A cap is only missing when the plane cuts something: the outline of the cut answers that,
+        // and it is cached per plane key, so a plane parked outside the part (or one that only
+        // grazes a void) costs the composite nothing. Without this a plane dragged past the part
+        // left every following frame on the software path, which re-filters the whole 2x frame.
+        _capMissingOnGpu = HasSection && !_capOnGpu && !SectionCapHidden
+            && SectionOutline(_modelMesh) is { Length: > 0 };
         _facesOnGpu = true;
+        return true;
+    }
+
+    /// <summary>
+    /// Draws the cap this frame's face pass went without, if the UI thread has built one since, and
+    /// reports whether the composite can go ahead. The exact caps arrive between the face and the
+    /// composite of the same frame when a drag ends; the cap pass writes the same depth-tested
+    /// triangles, so finishing it here keeps that frame on the device instead of re-rasterising.
+    /// </summary>
+    private bool TryDrawLateCap()
+    {
+        if (!HasSection || SectionCapHidden || _gpuCap is null || _gpu is null) return true;
+        if (_sectionCaps.Length > 0)
+        {
+            _gpuCap.Render(_gpu, _sectionCaps, _cam, Theme);
+            _capOnGpu = true;
+        }
+        else if (_sectionCap is { Length: >= 9 } cap)
+        {
+            var color = _sections.Length > 0 ? SectionPalette.ColorOf(Theme, _sections[0]) : Theme.CapZ;
+            _gpuCap.Render(_gpu, cap, GpuCapConst.From(_cam, color));
+            _capOnGpu = true;
+        }
+        if (!_capOnGpu) return false;
+        _capMissingOnGpu = false;
         return true;
     }
 

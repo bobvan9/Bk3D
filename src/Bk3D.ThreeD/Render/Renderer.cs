@@ -162,6 +162,13 @@ public sealed partial class Renderer
     /// </summary>
     private float[]? _sectionCap;
     private SectionCapGroup[] _sectionCaps = Array.Empty<SectionCapGroup>();
+    /// <summary>
+    /// Whether the host ever handed the renderer exact cut faces. Until it has, the parity count is
+    /// the only cap there is and a frame that goes without one has no cap to expect, so the composite
+    /// has to step aside for the rasteriser. Once it has, a missing cap is only late: the frame can
+    /// go out as the gesture's own preview and the next one, a pump turn later, carries the cap.
+    /// </summary>
+    private bool _capEverSupplied;
 
     public float[]? SectionCap
     {
@@ -172,6 +179,7 @@ public sealed partial class Renderer
             {
                 _sectionCap = value is { Length: >= 9 } ? value : null;
                 _sectionCaps = Array.Empty<SectionCapGroup>();
+                if (_sectionCap is not null) _capEverSupplied = true;
             }
         }
     }
@@ -199,6 +207,7 @@ public sealed partial class Renderer
             {
                 _sectionCaps = groups.Count == 0 ? Array.Empty<SectionCapGroup>() : groups.ToArray();
                 _sectionCap = null;
+                if (_sectionCaps.Length > 0) _capEverSupplied = true;
             }
         }
     }

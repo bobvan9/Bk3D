@@ -62,9 +62,20 @@ public sealed partial class Renderer
     private bool TryGpuComposite()
     {
         if (GpuReadbackForced || _readbackEnv || !_facesOnGpu) return false;
-        // A cut face the GPU could not draw only blocks the composite when the frame wanted one; that
-        // is decided by the face pass, not by the caps the UI thread may have rebuilt since.
-        if (_capMissingOnGpu || _previewMesh != null) return false;
+        // A cut face the GPU could not draw only blocks the composite when the frame wanted one and
+        // the cap is still unavailable: the pass that rebuilt it may have run since, and drawing it
+        // here is cheaper than sending the whole 2x frame back through the rasteriser.
+        if (_previewMesh != null) return false;
+        if (_capMissingOnGpu && !TryDrawLateCap())
+        {
+            // No cap to draw yet. When the host supplies exact caps the one for this plane is only
+            // late, and a frame without it is exactly the preview the drag was showing, so it goes
+            // out on the device and the next pump turn, asked for here, carries the cap. When it
+            // never has, the parity count is the cap and only the rasteriser can draw it.
+            if (!_capEverSupplied) return false;
+            _capRepairPending = true;
+            RequestRender();
+        }
         // The solid, line, point and triangle batches are overlays the passes replace; a frame that
         // carries them no longer has to come back at raster size. GpuOverlayBatches draws them with
         // the same arithmetic DrawSoftware's passes use, in the same order.
