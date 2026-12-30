@@ -410,7 +410,7 @@ internal sealed partial class ThreeDWorkspace
         {
             var cd = _confirmDown;
             _confirmDown = 0;
-            if (HitConfirm(x, y) == cd) ClosePanel(cd == 1);
+            if (HitConfirm(x, y) == cd) CloseConfirmPanel(cd == 1);
             _viewport.Invalidate();
             return;
         }

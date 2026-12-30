@@ -119,7 +119,7 @@ internal sealed partial class ThreeDWorkspace
         if (_assembly == null) return;
         // The tree belongs to the assembly pane; in panels only the view's own selection
         // changes, and any component highlight left over from the tree steps aside.
-        if (_tree != null && _panel == null && (_assembly != null || ParentWindow != null))
+        if (_tree != null && _panel == null && _panel2 == null && (_assembly != null || ParentWindow != null))
         {
             _syncingTreeSelection = true;
             try
@@ -202,7 +202,7 @@ internal sealed partial class ThreeDWorkspace
     {
         if (_tree == null) return;
         var parent = ParentWindow;
-        var show = _activated && _panel == null && (_assembly != null || parent != null);
+        var show = _activated && _panel == null && _panel2 == null && (_assembly != null || parent != null);
         _tree.Visible = show;
         if (!show)
         {

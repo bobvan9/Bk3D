@@ -272,7 +272,7 @@ internal sealed partial class ThreeDWorkspace
         // ---- edit ----
         Cmd("undo", "Undo", () =>
         {
-            if (_panel != null) ClosePanel(false);
+            CloseAllPanels();
             if (_session.Store.CanUndo) _session.Store.Undo();
         }, "undo", "Ctrl+Z", enabled: () => _session.Store.CanUndo);
         Cmd("redo", "Redo", () =>
@@ -310,7 +310,7 @@ internal sealed partial class ThreeDWorkspace
         {
             if (_commands.LastRun is { } last) _commands.Run(last);
         }, null, "Enter", hidden: true,
-            enabled: () => _commands.LastRun != null && _panel == null && _commands.Get(_commands.LastRun) != null && !_commands.IsChecked(_commands.LastRun));
+            enabled: () => _commands.LastRun != null && _panel == null && _panel2 == null && _commands.Get(_commands.LastRun) != null && !_commands.IsChecked(_commands.LastRun));
         Cmd("material", "Edit Material...", () => { _ = MaterialAsync(); }, "material", null, null, "density steel aluminum");
         Cmd("appearance", "Appearance...", () => { _ = AppearanceAsync(); }, "appearance", null, null, "color colour");
         Cmd("options", "Options...", () => { _ = OptionsAsync(); }, "settings", null, null, "settings preferences theme");
@@ -372,6 +372,7 @@ internal sealed partial class ThreeDWorkspace
             var r = _viewport.Renderer;
             if (r.HasSection)
             {
+                // The section window is pinned to the upper slot; closing it drops the cut with it.
                 if (_panel is SectionPanel) ClosePanel(false);
                 r.ClearSections();
                 SyncSectionState();

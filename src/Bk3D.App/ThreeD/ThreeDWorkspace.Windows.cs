@@ -44,6 +44,8 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         public bool CoarseFirst;
         public double MeshQuality = double.NaN;
         public PropertyPanel? Panel;
+        /// <summary>The pane's second tool: what was docked under a pinned panel (section view).</summary>
+        public PropertyPanel? Panel2;
         public CameraState Camera;
         public bool HasCamera;
         public List<CameraState> History = new();
@@ -85,6 +87,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
     private bool _coarseFirst { get => _active.CoarseFirst; set => _active.CoarseFirst = value; }
     private double _meshQuality { get => _active.MeshQuality; set => _active.MeshQuality = value; }
     private PropertyPanel? _panel { get => _active.Panel; set => _active.Panel = value; }
+    private PropertyPanel? _panel2 { get => _active.Panel2; set => _active.Panel2 = value; }
     private AssemblyModel? _assembly { get => _active.Assembly; set => _active.Assembly = value; }
     private HashSet<string> _hiddenLeaves => _active.HiddenLeaves;
     private HashSet<string> _expanded => _active.Expanded;
@@ -214,14 +217,16 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
             cam.SetState(w.Camera);
         }
         _viewport.RestoreHistory(w.History);
-        if (_panel != null)
+        if (_panel != null || _panel2 != null)
         {
-            _panel.OnFilterChange = () => _viewport.RehoverSoon();
+            if (_panel != null) _panel.OnFilterChange = () => _viewport.RehoverSoon();
+            if (_panel2 != null) _panel2.OnFilterChange = () => _viewport.RehoverSoon();
             ShowPmHost();
         }
         else
         {
             _pm.Unmount();
+            _pm2.Unmount();
             LayoutTree();
         }
         if (_tree != null && _assembly != null)
@@ -256,7 +261,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         SyncChrome();
         ArrangeChildren();
         Invalidate();
-        if (!w.ShowStart && !_pm.ContainsFocus) FocusViewport();
+        if (!w.ShowStart && !_pm.ContainsFocus && !_pm2.ContainsFocus) FocusViewport();
     }
 
     private void ShowStartCard()
@@ -435,6 +440,7 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         w.History.Clear();
         w.Sections = Array.Empty<SectionPlane>();
         w.Panel = null;
+        w.Panel2 = null;
         w.QueuedSave = null;
         w.Stale = false;
         w.ShowStart = false;
@@ -504,9 +510,10 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
 
     private void DisposePanel(PartWindow w)
     {
-        var p = w.Panel;
-        if (p == null) return;
+        var both = new[] { w.Panel, w.Panel2 };
+        if (both[0] == null && both[1] == null) return;
         w.Panel = null;
+        w.Panel2 = null;
         if (ReferenceEquals(w, _active))
         {
             _confirmHot = 0;
@@ -515,14 +522,22 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
         _closingPanel = true;
         try
         {
-            p.Cancel();
-            p.Dispose();
+            foreach (var p in both)
+            {
+                if (p == null) continue;
+                p.Cancel();
+                p.Dispose();
+            }
         }
         finally
         {
             _closingPanel = false;
         }
-        if (ReferenceEquals(w, _active)) _pm.Unmount();
+        if (ReferenceEquals(w, _active))
+        {
+            _pm.Unmount();
+            _pm2.Unmount();
+        }
     }
 
     private void RefreshWindowBar()
@@ -630,12 +645,14 @@ internal sealed partial class ThreeDWorkspace : IWindowTabSource
                 CancelReadRequests();
                 CancelBuildRequest();
                 SaveWindowView(w);
-                if (_panel != null)
+                if (_panel != null || _panel2 != null)
                 {
                     _confirmHot = 0;
                     _confirmDown = 0;
-                    _panel.ReleaseOverlay();
+                    _panel?.ReleaseOverlay();
+                    _panel2?.ReleaseOverlay();
                     _pm.Unmount();
+                    _pm2.Unmount();
                 }
             }
             DetachChildren(w);

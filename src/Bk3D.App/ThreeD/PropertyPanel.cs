@@ -17,6 +17,9 @@ internal abstract class PropertyPanel
     public Action? OnFilterChange;
     public List<SelectionBox> Boxes { get; private set; } = new();
     public bool Confirm { get; set; } = true;
+    /// <summary>A tool that keeps the pane while another tool opens below it (the section view:
+    /// its window has to stay reachable so the cut can always be switched off).</summary>
+    internal virtual bool Sticky => false;
     public string HelpText { get; set; } = "";
     public string CloseLabel { get; set; } = Loc.IsZh ? "关闭" : "Close";
     public Action? OnCloseClick;

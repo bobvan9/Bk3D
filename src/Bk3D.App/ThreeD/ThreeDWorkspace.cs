@@ -292,8 +292,9 @@ internal sealed partial class ThreeDWorkspace : Control
             : n > 1 ? Loc.F("{0} items selected", n)
             : "Ready";
         _hoverTag = "";
-        if (_panel != null) RefreshPanel();
+        if (_panel != null || _panel2 != null) RefreshPanel();
         _pm?.Relayout();
+        _pm2?.Relayout();
         _start.Invalidate();
         _tree?.Invalidate();
         _viewport.Invalidate();
@@ -333,6 +334,7 @@ internal sealed partial class ThreeDWorkspace : Control
     private void ApplyTextBoxColors()
     {
         _pm?.RefreshColors();
+        _pm2?.RefreshColors();
     }
 
     private static UnitSystem ParseUnits(string s) => s switch
@@ -924,12 +926,14 @@ internal sealed partial class ThreeDWorkspace : Control
         Invalidate();
     }
 
-    private string DefaultStatus() => _panel != null ? _panel.Title : "Ready";
+    private string DefaultStatus() => _panel != null ? _panel.Title
+        : _panel2 != null ? _panel2.Title
+        : "Ready";
 
     private void OnSelectionChange()
     {
         _commands.NotifyChanged();
-        if (_panel != null) return;
+        if (_panel != null || _panel2 != null) return;
         var n = _session.Selection.Items.Count;
         if (n == 1) SetStatus(Describe(_session.Selection.Items[0]));
         else if (n > 1) SetStatus(Loc.F("{0} items selected", n));
@@ -992,7 +996,7 @@ internal sealed partial class ThreeDWorkspace : Control
         using (var panel = new SolidBrush(ThreeDTheme.Color("--panel"))) g.FillRectangle(panel, 0, 0, _leftW, paneH);
         using (var pen = new Pen(ThreeDTheme.Color("--border")))
             g.DrawLine(pen, _leftW - 0.5f, 0, _leftW - 0.5f, paneH);
-        if (_panel == null && _assembly == null && ParentWindow == null) PaintPm(g, innerW, paneH);
+        if (_panel == null && _panel2 == null && _assembly == null && ParentWindow == null) PaintPm(g, innerW, paneH);
         if (_splitDrag || _hoverTag == "splitter")
         {
             using var hi = new SolidBrush(ThreeDTheme.Color("--accent-border"));
@@ -1152,7 +1156,8 @@ internal sealed partial class ThreeDWorkspace : Control
     {
         LayoutPm();
         LayoutTree();
-        if (_panel != null) _pm.ShowPanel(_panel);
+        if (_panel != null) _pm.ShowPanel(_panel); else _pm.Unmount();
+        if (_panel2 != null) _pm2.ShowPanel(_panel2); else _pm2.Unmount();
         Invalidate();
     }
 
@@ -1181,7 +1186,8 @@ internal sealed partial class ThreeDWorkspace : Control
 
         if (_start.Visible && _start.Focused && _start.HandleKey(keyData)) return true;
 
-        if (_pm.TextFocus)
+        var pm = _pm2.TextFocus ? _pm2 : _pm;
+        if (pm.TextFocus)
         {
             if (ModuleShortcuts.Matches(_shortcuts, ModuleShortcutAction.Save, keyData))
             {
@@ -1193,7 +1199,7 @@ internal sealed partial class ThreeDWorkspace : Control
                 _commands.Run("saveAs");
                 return true;
             }
-            if (_pm.HandleKey(keyData)) return true;
+            if (pm.HandleKey(keyData)) return true;
             // A number field passes on an Esc it had nothing to take back for.
             if (code != Keys.Escape) return false;
         }
@@ -1201,6 +1207,9 @@ internal sealed partial class ThreeDWorkspace : Control
         {
             MenuPopup.CloseAllMenus();
             Tooltips.Hide();
+            // Esc closes the tool opened last (the one docked under the section view), then the
+            // section window itself, so a measurement never drags the section window with it.
+            if (_panel2 != null) { ClosePanel(false, second: true); return true; }
             if (_panel != null) { ClosePanel(false); return true; }
             if (_session.Selection.Items.Count > 0) _session.Selection.Clear();
             return true;
@@ -1211,9 +1220,10 @@ internal sealed partial class ThreeDWorkspace : Control
             return true;
         }
         if (_panel != null && _ribbon?.TabFocusMode != true && _pm.HandleHostKey(keyData)) return true;
-        if (_panel != null && !ctrl && !alt && code == Keys.Return && _ribbon?.TabFocusMode != true)
+        if (_panel2 != null && _ribbon?.TabFocusMode != true && _pm2.HandleHostKey(keyData)) return true;
+        if (!ctrl && !alt && code == Keys.Return && _ribbon?.TabFocusMode != true && ConfirmPanel() != null)
         {
-            ClosePanel(true);
+            CloseConfirmPanel(true);
             return true;
         }
         var cmd = _commands.Match(keyData);
@@ -1343,9 +1353,9 @@ internal sealed partial class ThreeDWorkspace : Control
     private void OnViewportClick(SelItem? item, bool shift, bool ctrl)
     {
         MenuPopup.CloseAllMenus();
-        if (_panel != null)
+        if (_panel != null || _panel2 != null)
         {
-            if (item != null && _panel.OnPick(item, shift || ctrl))
+            if (item != null && RoutePick(item, shift || ctrl))
             {
                 _viewport.RefreshStates();
                 return;

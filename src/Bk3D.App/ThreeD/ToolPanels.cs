@@ -688,6 +688,11 @@ internal sealed class SectionPanel : DatumPanelBase
 
     public override string Title => "Section View";
 
+    /// <summary>The section window keeps the pane: the tool opened next (a measurement on the cut)
+    /// docks underneath it instead of replacing it, so the cut can always be switched off from its
+    /// own window.</summary>
+    internal override bool Sticky => true;
+
     private PlaneState StateFor(int axis) => _planes.First(p => p.Axis == axis);
 
     private static double At(Vec3 v, int i) => i == 0 ? v.X : i == 1 ? v.Y : v.Z;

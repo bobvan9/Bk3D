@@ -15,6 +15,9 @@ namespace Bk3D.App.ThreeD;
 internal sealed partial class ThreeDWorkspace
 {
     private ThreeDPmControl _pm = null!;
+    /// <summary>The pane's lower slot. A tool that pins the pane (the section view) stays in the
+    /// upper slot while another tool is docked underneath, so both windows are on screen at once.</summary>
+    private ThreeDPmControl _pm2 = null!;
     private int _confirmHot;
     private int _confirmDown;
     private bool _closingPanel;
@@ -98,6 +101,7 @@ internal sealed partial class ThreeDWorkspace
     {
         PruneSectionSelection();
         _panel?.OnSectionChanged();
+        _panel2?.OnSectionChanged();
         if (refresh) _viewport.RefreshStates();
         _commands.NotifyChanged();
     }
@@ -106,7 +110,7 @@ internal sealed partial class ThreeDWorkspace
 
     internal void RefreshPanel()
     {
-        if (_panel != null) ShowPmHost();
+        if (_panel != null || _panel2 != null) ShowPmHost();
     }
 
     internal UnitContext UnitCtx() => new()
@@ -118,40 +122,63 @@ internal sealed partial class ThreeDWorkspace
     private void WirePanelHooks()
     {
         _pm = new ThreeDPmControl { Visible = false, OnOkCancel = ok => ClosePanel(ok) };
+        _pm2 = new ThreeDPmControl { Visible = false, OnOkCancel = ok => ClosePanel(ok, second: true) };
         Controls.Add(_pm);
+        Controls.Add(_pm2);
         _pm.BringToFront();
+        _pm2.BringToFront();
         _viewport.FilterOf = PickFilterNow;
         _viewport.ExtraHighlightsOf = ViewportExtraHighlights;
     }
 
+    /// <summary>Hands a pick in the graphics area to a panel: the tool opened last (the one docked
+    /// under the section view) first, then the other one if it has nothing that fits.</summary>
+    private bool RoutePick(SelItem item, bool additive)
+    {
+        var first = _panel2 ?? _panel;
+        var second = ReferenceEquals(first, _panel2) ? _panel : _panel2;
+        if (first != null && first.OnPick(item, additive)) return true;
+        return second != null && second.OnPick(item, additive);
+    }
+
     private PickFilter PickFilterNow()
     {
-        if (_panel == null) return new PickFilter
+        var panels = new[] { _panel, _panel2 };
+        if (_panel == null && _panel2 == null) return new PickFilter
         {
             Face = true, Edge = true, Vertex = true, Plane = true,
             DatumPlane = true, DatumAxis = true, DatumPoint = true,
         };
-        var f = _panel.Filter();
+        var f = panels[0]?.Filter() ?? new PickFilter();
+        var g = panels[1]?.Filter() ?? new PickFilter();
         return new PickFilter
         {
-            Face = f.Face || f.PlanarOnly,
-            Edge = f.Edge,
-            Vertex = f.Vertex,
-            Plane = f.Plane,
-            PlanarOnly = f.PlanarOnly,
-            RadiusOnly = f.RadiusOnly,
-            LinearOnly = f.LinearOnly,
-            DatumPlane = f.DatumPlane,
-            DatumAxis = f.DatumAxis,
-            DatumPoint = f.DatumPoint,
+            Face = f.Face || g.Face || f.PlanarOnly || g.PlanarOnly,
+            Edge = f.Edge || g.Edge,
+            Vertex = f.Vertex || g.Vertex,
+            Plane = f.Plane || g.Plane,
+            PlanarOnly = f.PlanarOnly || g.PlanarOnly,
+            RadiusOnly = f.RadiusOnly || g.RadiusOnly,
+            LinearOnly = f.LinearOnly || g.LinearOnly,
+            DatumPlane = f.DatumPlane || g.DatumPlane,
+            DatumAxis = f.DatumAxis || g.DatumAxis,
+            DatumPoint = f.DatumPoint || g.DatumPoint,
         };
     }
 
     private List<SelItem>? PanelExtraHighlights()
     {
-        if (_panel == null) return null;
+        if (_panel == null && _panel2 == null) return null;
         var output = new List<SelItem>();
-        foreach (var b in _panel.Boxes)
+        CollectHighlights(_panel, output);
+        CollectHighlights(_panel2, output);
+        return output;
+    }
+
+    private void CollectHighlights(PropertyPanel? panel, List<SelItem> output)
+    {
+        if (panel == null) return;
+        foreach (var b in panel.Boxes)
         {
             foreach (var it in b.Items)
             {
@@ -167,7 +194,6 @@ internal sealed partial class ThreeDWorkspace
                         if (!SelItem.IsSectionKind(h.Kind) || SectionItemCurrent(h)) output.Add(h);
             }
         }
-        return output;
     }
 
     /// <summary>What the view highlights besides its own selection: the panel's referenced entities
@@ -194,14 +220,46 @@ internal sealed partial class ThreeDWorkspace
 
     internal void OpenPanel(PropertyPanel p)
     {
-        if (_panel != null) ClosePanel(false);
-        _panel = p;
+        // The pane holds two tools at most. A panel that pins the pane (the section view) keeps the
+        // upper slot while the tool opened afterwards docks below it, so a measurement can be taken
+        // on the cut and the section window stays open next to it.
+        if (_panel == null)
+        {
+            _panel = p;
+        }
+        else if (ReferenceEquals(_panel, p))
+        {
+        }
+        else if (p.Sticky)
+        {
+            if (_panel.Sticky)
+            {
+                // The section view is already open in the upper slot: keep it, drop the new instance.
+                p.Dispose();
+            }
+            else
+            {
+                if (_panel2 != null) DropPanel(_panel2, second: true);
+                var other = _panel;
+                _panel = p;
+                _panel2 = other;
+            }
+        }
+        else if (_panel.Sticky)
+        {
+            if (_panel2 != null) DropPanel(_panel2, second: true);
+            _panel2 = p;
+        }
+        else
+        {
+            if (_panel2 != null) DropPanel(_panel2, second: true);
+            DropPanel(_panel, second: false);
+            _panel = p;
+        }
         p.OnFilterChange = () => _viewport.RehoverSoon();
         _viewport.RehoverSoon();
-        var fromPane = _pm.ContainsFocus;
-        var fromBody = !fromPane && !_viewport.Focused && !_start.Focused;
         ShowPmHost();
-        if (fromPane || fromBody) _pm.Focus();
+        if (!_viewport.Focused && !_start.Focused) HostOf(p)?.Focus();
         SetStatus(p.Title);
         _viewport.RefreshStates();
         RequestRebuild();
@@ -209,11 +267,43 @@ internal sealed partial class ThreeDWorkspace
         Invalidate();
     }
 
-    internal void ClosePanel(bool ok)
+    /// <summary>Closing the section window takes the cut with it: the view never keeps a section
+    /// that no window can switch off again.</summary>
+    private void DropSectionOf(PropertyPanel p)
     {
-        var p = _panel;
+        if (p is not SectionPanel) return;
+        var r = _viewport.Renderer;
+        if (!r.HasSection) return;
+        r.ClearSections();
+        SyncSectionState();
+        r.RequestRender();
+    }
+
+    private ThreeDPmControl? HostOf(PropertyPanel p) =>
+        ReferenceEquals(p, _panel2) ? _pm2 : ReferenceEquals(p, _panel) ? _pm : null;
+
+    /// <summary>Drops a panel without the OK/Cancel bookkeeping: used when a tool replaces another
+    /// inside the same pane.</summary>
+    private void DropPanel(PropertyPanel p, bool second)
+    {
+        _closingPanel = true;
+        try { p.Cancel(); }
+        finally { _closingPanel = false; }
+        p.Dispose();
+        (second ? _pm2 : _pm).Unmount();
+        DropSectionOf(p);
+        if (second) _panel2 = null;
+        else _panel = null;
+    }
+
+    internal void ClosePanel(bool ok) => ClosePanel(ok, second: false);
+
+    internal void ClosePanel(bool ok, bool second)
+    {
+        var p = second ? _panel2 : _panel;
         if (p == null) return;
-        var fromPane = _pm.ContainsFocus;
+        var host = second ? _pm2 : _pm;
+        var fromPane = host.ContainsFocus;
         var fromBody = !fromPane && !_viewport.Focused && !_start.Focused;
         if (ok)
         {
@@ -235,10 +325,25 @@ internal sealed partial class ThreeDWorkspace
             finally { _closingPanel = false; }
         }
         p.Dispose();
-        _panel = null;
+        host.Unmount();
+        DropSectionOf(p);
+        if (second)
+        {
+            _panel2 = null;
+        }
+        else
+        {
+            _panel = null;
+            // A tool docked under the section view keeps the pane once that one closes.
+            if (_panel2 != null)
+            {
+                _panel = _panel2;
+                _panel2 = null;
+                _pm2.Unmount();
+            }
+        }
         _confirmHot = 0;
         _confirmDown = 0;
-        _pm.Unmount();
         _viewport.RehoverSoon();
         if (ok) _session.Selection.Clear();
         ShowPmHost();
@@ -250,7 +355,13 @@ internal sealed partial class ThreeDWorkspace
         Invalidate();
     }
 
-    internal void ExitModes()
+    internal void CloseAllPanels()
+    {
+        if (_panel2 != null) ClosePanel(false, second: true);
+        if (_panel != null) ClosePanel(false);
+    }
+
+    private void ExitModes()
     {
         DisposePanel(_active);
         if (_viewport.Renderer.HasSection)
@@ -280,16 +391,30 @@ internal sealed partial class ThreeDWorkspace
     private void LayoutPm()
     {
         if (_pm == null) return;
-        var show = _activated && _panel != null;
-        _pm.Visible = show;
-        if (!show) return;
+        var topOn = _activated && _panel != null;
+        var bottomOn = _activated && _panel2 != null;
+        _pm.Visible = topOn;
+        _pm2.Visible = bottomOn;
+        if (!topOn && !bottomOn) return;
         var s = ChromeStyle.Scale(this);
         var statusPx = (int)Math.Ceiling(StatusH * s);
         var y = (int)Math.Ceiling((RibbonHeightCss + WindowBarHeightCss) * s);
         var w = Math.Max(1, (int)Math.Round((_leftW - 1) * s));
         var h = Math.Max(1, ClientSize.Height - y - statusPx);
-        _pm.SetBounds(0, y, w, h);
-        _pm.Relayout();
+        if (topOn && bottomOn)
+        {
+            // Two windows share the pane: the pinned section view keeps the larger upper half,
+            // the tool opened on the cut scrolls in its own half underneath.
+            var topH = Math.Max(1, (int)Math.Round(h * 0.58));
+            _pm.SetBounds(0, y, w, topH);
+            _pm2.SetBounds(0, y + topH, w, Math.Max(1, h - topH));
+            _pm.Relayout();
+            _pm2.Relayout();
+            return;
+        }
+        var host = topOn ? _pm : _pm2;
+        host.SetBounds(0, y, w, h);
+        host.Relayout();
     }
 
     // ---- the OK / Cancel corner over the viewport ----
@@ -298,18 +423,36 @@ internal sealed partial class ThreeDWorkspace
 
     private static RectangleF ConfirmCancelRect(float w) => new(w - 10 - 40, 52, 40, 40);
 
+    /// <summary>The open panel that shows the OK/Cancel corner over the viewport, if any. The
+    /// section view and the measure tool close from their own header instead.</summary>
+    private PropertyPanel? ConfirmPanel()
+    {
+        if (_panel2?.Confirm == true && _pm2.ContainsFocus) return _panel2;
+        if (_panel?.Confirm == true && _pm.ContainsFocus) return _panel;
+        if (_panel2?.Confirm == true) return _panel2;
+        return _panel?.Confirm == true ? _panel : null;
+    }
+
     internal int HitConfirm(float x, float y)
     {
-        if (_panel?.Confirm != true) return 0;
+        if (ConfirmPanel() == null) return 0;
         var w = _viewport.ClientSize.Width / ChromeStyle.Scale(_viewport);
         if (ConfirmOkRect(w).Contains(x, y)) return 1;
         if (ConfirmCancelRect(w).Contains(x, y)) return 2;
         return 0;
     }
 
+    /// <summary>Confirms or cancels through the corner, on whichever panel owns it.</summary>
+    internal void CloseConfirmPanel(bool ok)
+    {
+        var p = ConfirmPanel();
+        if (p == null) return;
+        ClosePanel(ok, ReferenceEquals(p, _panel2));
+    }
+
     private void PaintConfirmCorner(UiGraphics g, float w)
     {
-        if (_panel?.Confirm != true) return;
+        if (ConfirmPanel() == null) return;
         for (var slot = 1; slot <= 2; slot++)
         {
             var r = slot == 1 ? ConfirmOkRect(w) : ConfirmCancelRect(w);
