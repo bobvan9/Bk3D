@@ -481,7 +481,7 @@ public sealed partial class Renderer
         var w = ow * ss;
         var h = oh * ss;
         var changed = _outW != ow || _outH != oh || _ss != ss || _width != w || _height != h ||
-            (_pump is null && (_pixels.Length != w * h || _outPixels.Length != ow * oh));
+            (_pump is null && (_pixels.Length < w * h || _outPixels.Length < ow * oh));
         if (changed)
         {
             _outW = ow;
@@ -493,7 +493,11 @@ public sealed partial class Renderer
             if (_pump is null)
             {
                 EnsureRasterBuffers();
-                _outPixels = ss == 1 ? _pixels : new uint[ow * oh];
+                // The published buffer keeps its exact size: it is what the host reads. It doubles as
+                // the raster target only when the raster arrays happen to be exactly that size.
+                if (ss == 1 && _pixels.Length == ow * oh) _outPixels = _pixels;
+                else if (_outPixels.Length < ow * oh || ReferenceEquals(_outPixels, _pixels))
+                    _outPixels = new uint[ow * oh];
             }
         }
         Camera.Width = _cssW;
@@ -613,14 +617,17 @@ public sealed partial class Renderer
 
     private void EnsureRasterBuffers()
     {
-        if (_pixels.Length != _width * _height)
-        {
-            _pixels = new uint[_width * _height];
-            _depth = new float[_width * _height];
-            _stencil = new byte[_width * _height];
-            _ghostDepth = new float[_width * _height];
-            _ghostMask = new byte[_width * _height];
-        }
+        // Capacity, not exact size: a gesture flips the super-sample between 1 and 2 as it starts and
+        // ends, which at 3542 x 1061 is 210 MB of arrays. Reallocating them on every flip cost 1.5 GB
+        // and 14 gen-2 collections over 40 frames; keeping the taller buffers and clearing only the
+        // rows a frame draws spends nothing.
+        var n = _width * _height;
+        if (_pixels.Length >= n) return;
+        _pixels = new uint[n];
+        _depth = new float[n];
+        _stencil = new byte[n];
+        _ghostDepth = new float[n];
+        _ghostMask = new byte[n];
     }
 
     private void DrawCore()
@@ -631,8 +638,8 @@ public sealed partial class Renderer
         else
         {
             EnsureRasterBuffers();
-            if (_ss == 1) _outPixels = _pixels;
-            else if (_outPixels.Length != _outW * _outH || ReferenceEquals(_outPixels, _pixels))
+            if (_ss == 1 && _pixels.Length == _outW * _outH) _outPixels = _pixels;
+            else if (_outPixels.Length < _outW * _outH || ReferenceEquals(_outPixels, _pixels))
                 _outPixels = new uint[_outW * _outH];
         }
         if (_isWorker)

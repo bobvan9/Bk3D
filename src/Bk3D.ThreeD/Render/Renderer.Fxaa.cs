@@ -28,14 +28,14 @@ public sealed partial class Renderer
         var w = _outW;
         var h = _outH;
         if (w < 3 || h < 3) return;
-        if (_fxaaPixels.Length != w * h) _fxaaPixels = new uint[w * h];
+        if (_fxaaPixels.Length < w * h) _fxaaPixels = new uint[w * h];
         var src = _outPixels;
         var dst = _fxaaPixels;
         if ((long)w * h >= ParallelMinPixels)
             System.Threading.Tasks.Parallel.For(0, h, y => FxaaRow(src, dst, w, h, y));
         else
             for (var y = 0; y < h; y++) FxaaRow(src, dst, w, h, y);
-        Array.Copy(dst, src, dst.Length);
+        Array.Copy(dst, src, (long)w * h);
     }
 
     private static double Luma(uint p) =>
