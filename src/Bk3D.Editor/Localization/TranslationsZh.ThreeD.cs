@@ -367,6 +367,7 @@ public static partial class TranslationsZh
         m["Through Axis"] = "穿过轴";
         m["Through Point"] = "穿过点";
         m["Select a planar face for the section"] = "选择一个平面作为剖切面";
+        m["Pick a planar face"] = "点选一个面";
         m["Current section plane"] = "当前剖切平面";
         m["Face section is active. XY, XZ and YZ plane settings are ignored until the face is cleared."] = "当前按所选面剖切。清空所选面之前，XY、XZ、YZ 平面的设置将被忽略。";
         m["The selected face is no longer available. Select another face or remove it."] = "所选面已不可用。请重新选择或移除。";

@@ -118,15 +118,21 @@ internal sealed class SelectionBox
     public string? IconName { get; }
     public List<SelBoxItem> Items { get; private set; } = new();
     public bool Active { get; private set; }
+    /// <summary>Single row (label, then the box on the same line) instead of a label above a list
+    /// area: the side pane has to fit several panels, and a pick that holds one item does not need
+    /// the height of a list.</summary>
+    public bool Compact { get; }
     internal PmSelBoxNode Node { get; }
 
     public SelectionBox(PropertyPanel panel, string label, PickFilter filter, Func<SelItem, SelBoxItem?> convert,
-        Action<List<SelBoxItem>> onChange, bool single = false, string? placeholder = null, string? icon = null, string? key = null)
+        Action<List<SelBoxItem>> onChange, bool single = false, string? placeholder = null, string? icon = null, string? key = null,
+        bool compact = false)
     {
         this.panel = panel;
         this.convert = convert;
         this.onChange = onChange;
         this.single = single;
+        Compact = compact;
         Placeholder = Loc.T(placeholder ?? "Select in the graphics area");
         IconName = icon;
         Label = Loc.T(label);

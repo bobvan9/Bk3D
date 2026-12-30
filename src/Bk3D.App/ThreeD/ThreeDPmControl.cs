@@ -1281,6 +1281,7 @@ internal sealed class PmSelBoxNode : PmNode
     private RectangleF listRect;
     private RectangleF iconRect;
     private RectangleF headTextRect;
+    private RectangleF compactRemoveRect;
     private bool active;
 
     public PmSelBoxNode(SelectionBox box) { this.box = box; }
@@ -1302,6 +1303,21 @@ internal sealed class PmSelBoxNode : PmNode
     internal override void Layout(UiGraphics g, ThreeDPmControl host, float x, float y, float w)
     {
         var f12 = ChromeStyle.Ui(12);
+        if (box.Compact)
+        {
+            // One line: label on the left, the pick box right after it.
+            var labelW = string.IsNullOrEmpty(box.Label)
+                ? 0f
+                : Math.Min(w * 0.5f, (float)Math.Ceiling(ChromeStyle.Measure(g, box.Label, f12).Width) + 8f);
+            var rowH = 22f;
+            headH = 0f;
+            headTextRect = new RectangleF(x, y, labelW, rowH);
+            iconRect = default;
+            listRect = new RectangleF(x + labelW, y, Math.Max(20f, w - labelW), rowH);
+            compactRemoveRect = new RectangleF(listRect.Right - 3 - 18, listRect.Y + (rowH - 18) / 2f, 18, 18);
+            Rect = new RectangleF(x, y, w, rowH);
+            return;
+        }
         headH = box.IconName != null ? 18f : (float)Math.Ceiling(ChromeStyle.Measure(g, box.Label, f12).Height);
         var n = box.Items.Count;
         if (n == 0)
@@ -1356,6 +1372,27 @@ internal sealed class PmSelBoxNode : PmNode
     internal override void Paint(UiGraphics g, ThreeDPmControl host)
     {
         var f12 = ChromeStyle.Ui(12);
+        if (box.Compact)
+        {
+            ChromeStyle.Text(g, box.Label, f12, ThreeDTheme.Color("--text-2"), headTextRect);
+            var panelC = ThreeDTheme.Color("--panel");
+            var fillC = active ? ChromeStyle.Mixed(ThreeDTheme.Color("--accent-weak"), panelC, 0.55f) : panelC;
+            var borderC = active ? ThreeDTheme.Color("--accent") : ThreeDTheme.Color("--border-strong");
+            ChromeStyle.Box(g, listRect, 3, fillC, borderC);
+            if (box.Items.Count == 0)
+            {
+                ChromeStyle.Text(g, box.Placeholder, f12, ThreeDTheme.Color(active ? "--text-2" : "--text-3"),
+                    new RectangleF(listRect.X + 7, listRect.Y, Math.Max(0, listRect.Width - 12), listRect.Height));
+                return;
+            }
+            var hotRm = host.HoverKey == "rm:" + NodeId + ":0";
+            if (hotRm) ChromeStyle.Fill(g, compactRemoveRect, 3, ThreeDTheme.Color("--hover"));
+            ChromeStyle.Text(g, box.Items[^1].Label, f12, ThreeDTheme.Color("--text"),
+                new RectangleF(listRect.X + 7, listRect.Y, Math.Max(0, compactRemoveRect.X - 4 - (listRect.X + 7)), listRect.Height));
+            ChromeStyle.Icon(g, ThreeDIcon("close"), new RectangleF(compactRemoveRect.X + 2, compactRemoveRect.Y + 2, 14, 14),
+                ThreeDTheme.Color(hotRm ? "--text" : "--text-2"));
+            return;
+        }
         if (box.IconName != null)
             ChromeStyle.Icon(g, ThreeDIcon(box.IconName), iconRect, ThreeDTheme.Color("--text-2"));
         ChromeStyle.Text(g, box.Label, f12, ThreeDTheme.Color("--text-2"), headTextRect);
@@ -1400,6 +1437,14 @@ internal sealed class PmSelBoxNode : PmNode
 
     internal override PmHit? Hit(PointF p)
     {
+        if (box.Compact)
+        {
+            if (box.Items.Count > 0 && compactRemoveRect.Contains(p))
+                return new PmHit { Kind = PmHitKind.SelRemove, Node = this, Box = box, Index = box.Items.Count - 1, Key = "rm:" + NodeId + ":0" };
+            if (listRect.Contains(p) || headTextRect.Contains(p))
+                return new PmHit { Kind = PmHitKind.SelBox, Node = this, Box = box, Key = "sb:" + NodeId };
+            return null;
+        }
         if (headTextRect.Contains(p) || (box.IconName != null && iconRect.Contains(p)))
             return new PmHit { Kind = PmHitKind.SelBox, Node = this, Box = box, Key = "sb:" + NodeId };
         if (!listRect.Contains(p)) return null;
@@ -1417,6 +1462,8 @@ internal sealed class PmSelBoxNode : PmNode
 
     internal override string? HoverAt(PointF p)
     {
+        if (box.Compact)
+            return box.Items.Count > 0 && compactRemoveRect.Contains(p) ? "rm:" + NodeId + ":0" : null;
         if (!listRect.Contains(p)) return null;
         var n = box.Items.Count;
         for (var i = 0; i < n; i++)
@@ -1430,6 +1477,10 @@ internal sealed class PmSelBoxNode : PmNode
 
     internal override TipSpec? TipAt(PointF p)
     {
+        if (box.Compact)
+            return box.Items.Count > 0 && compactRemoveRect.Contains(p)
+                ? new TipSpec(Loc.F("Remove {0}", Loc.T(box.Items[^1].Label)))
+                : null;
         if (!listRect.Contains(p)) return null;
         for (var i = 0; i < box.Items.Count; i++)
             if (ItemVisible(i) && RemoveRect(i).Contains(p)) return new TipSpec(Loc.F("Remove {0}", Loc.T(box.Items[i].Label)));
@@ -1438,6 +1489,7 @@ internal sealed class PmSelBoxNode : PmNode
 
     internal bool Wheel(float dy)
     {
+        if (box.Compact) return false;
         var m = MaxScroll;
         if (m <= 0) return false;
         var next = Math.Clamp(scrollY + dy, 0, m);

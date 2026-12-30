@@ -897,7 +897,7 @@ internal sealed class SectionPanel : DatumPanelBase
             : ThreeDTheme.Color("--accent");
 
         var faceFilter = new PickFilter { PlanarOnly = true, Plane = true, DatumPlane = true };
-        var faceBox = new SelectionBox(this, "Face", faceFilter, ConvertFaceRef, items =>
+        var faceBox = new SelectionBox(this, "", faceFilter, ConvertFaceRef, items =>
         {
             var last = items.Count > 0 ? items[^1] : null;
             _restoredFacePlane = null;
@@ -906,7 +906,7 @@ internal sealed class SectionPanel : DatumPanelBase
             ClearMessage();
             Apply();
             app.RefreshPanel();
-        }, single: true, placeholder: "Select a planar face for the section", icon: "datumPlane", key: FaceBoxKey);
+        }, single: true, placeholder: "Pick a planar face", icon: null, key: FaceBoxKey, compact: true);
         _faceBox = faceBox;
         if (_faceRef != null) faceBox.SetItems(new List<SelBoxItem> { _faceRef });
         else if (_restoredFacePlane != null) faceBox.SetItems(new List<SelBoxItem> { new() { Label = Loc.T("Current section plane") } });
@@ -915,15 +915,10 @@ internal sealed class SectionPanel : DatumPanelBase
         if (hasFace)
         {
             faceChildren.Add(PanelKit.Check("Flip side", _faceFlip, v => { _faceFlip = v; Apply(); }, faceAccent));
-            faceChildren.Add(new PmParaNode(Loc.T("Face section is active. XY, XZ and YZ plane settings are ignored until the face is cleared.")));
         }
         else if (faceRequested)
         {
             faceChildren.Add(new PmParaNode(Loc.T("The selected face is no longer available. Select another face or remove it.")));
-        }
-        else
-        {
-            faceChildren.Add(new PmParaNode(Loc.T("Select a planar face. The section follows that face's exact plane. While a face is selected, the XY, XZ and YZ planes are ignored.")));
         }
         roots.Add(PanelKit.Sec(Loc.T("Face"), faceChildren, collapsed: false, hasCheck: false, accent: faceAccent, icon: "plane"));
 
