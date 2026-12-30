@@ -32,6 +32,8 @@ internal sealed class ThreeDSession
         public Dictionary<string, Sh> Prepared { get; init; } = new();
         public double Quality { get; init; }
         public ComponentSource? Component { get; init; }
+        /// <summary>Faces to mesh first when a finer mesh is built, biggest on screen first.</summary>
+        public int[]? FaceOrder { get; init; }
     }
 
     private readonly ModelBuilder builder = new();
@@ -147,7 +149,7 @@ internal sealed class ThreeDSession
     }
 
     /// <summary>Reads everything a rebuild needs from the document, view state and assembly visibility.</summary>
-    public BuildInput CaptureBuild(double? qualityOverride = null)
+    public BuildInput CaptureBuild(double? qualityOverride = null, int[]? faceOrder = null)
     {
         var quality = qualityOverride ?? Settings.Quality;
         if (Assembly is { } assembly)
@@ -180,6 +182,7 @@ internal sealed class ThreeDSession
             Prepared = new Dictionary<string, Sh>(preparedImports),
             Quality = quality,
             Component = component,
+            FaceOrder = faceOrder,
         };
     }
 
@@ -196,6 +199,7 @@ internal sealed class ThreeDSession
             Blobs = input.Blobs,
             Prepared = input.Prepared,
             Quality = input.Quality,
+            FaceOrder = input.FaceOrder,
         };
         if (input.Component is { } component)
         {
@@ -204,7 +208,7 @@ internal sealed class ThreeDSession
             if (builder.BuildComponent(component.Assembly, component.LeafIds, component.Rotation, component.Offset, component.Scale, req, cancel) is { } adopted)
                 return adopted;
         }
-        return builder.Build(req, cancel);
+        return builder.Build(req, cancel, partial);
     }
 
     /// <summary>Shows the components finished so far while the rest of the build is still running.</summary>

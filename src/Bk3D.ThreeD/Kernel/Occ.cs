@@ -884,6 +884,14 @@ public static partial class Occ
         cancel.ThrowIfCancellationRequested();
     }
 
+    /// <summary>Triangulates just these faces, leaving the rest of their body as it was.</summary>
+    public static void MeshFaces(List<Sh> faces, double tolerance, double angular, CancellationToken cancel = default)
+    {
+        if (faces.Count == 0) return;
+        if (faces.Count == 1) { EnsureMeshed(faces[0], tolerance, angular, cancel); return; }
+        EnsureMeshed(Compound(faces), tolerance, angular, cancel);
+    }
+
     public static RawMesh MeshShape(Sh shape, double tolerance, double angular, bool ensure = true, CancellationToken cancel = default)
     {
         cancel.ThrowIfCancellationRequested();

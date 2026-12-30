@@ -223,7 +223,7 @@ public sealed partial class ModelBuilder
         }
     }
 
-    public BuildResult Build(BuildRequest req, CancellationToken cancel = default)
+    public BuildResult Build(BuildRequest req, CancellationToken cancel = default, Action<BuildResult>? partial = null)
     {
         var t0 = Stopwatch.GetTimestamp();
         cancel.ThrowIfCancellationRequested();
@@ -295,7 +295,14 @@ public sealed partial class ModelBuilder
             }
             else
             {
-                meshCache = MeshState(state, req.Quality, true, cancel);
+                var shown = meshCache;
+                var refine = partial != null && req.FaceOrder is { Length: > 0 } && shown is { Mesh: not null } &&
+                             meshKey is { } prev && ReferenceEquals(prev.Body, state.Body) &&
+                             ReferenceEquals(prev.MeshBody, state.MeshBody) && ReferenceEquals(prev.Faces, state.Faces) &&
+                             req.Quality > prev.Quality;
+                meshCache = refine
+                    ? MeshStateProgressive(state, req, shown!, partial!, cancel)
+                    : MeshState(state, req.Quality, true, cancel);
                 if (diskKey != null) MeshDiskCache.Save(diskKey, meshCache);
             }
             meshKey = new MeshKey { Body = state.Body, MeshBody = state.MeshBody, Faces = state.Faces, Quality = req.Quality };
@@ -595,7 +602,8 @@ public sealed partial class ModelBuilder
         return fallback;
     }
 
-    private MeshCache MeshState(BuildState st, double quality, bool ensureMesh = true, CancellationToken cancel = default)
+    private MeshCache MeshState(BuildState st, double quality, bool ensureMesh = true, CancellationToken cancel = default,
+        RawMesh? extracted = null)
     {
         cancel.ThrowIfCancellationRequested();
         if (st.MeshBody != null)
@@ -605,21 +613,9 @@ public sealed partial class ModelBuilder
         }
         if (st.Body is null) return new MeshCache { Mesh = null, Faces = new List<FaceInfo>(), Edges = new List<EdgeInfo>() };
         var (tol, ang) = MeshParams(st.Body, quality);
-        var m = Occ.MeshShape(st.Body, tol, ang, ensureMesh, cancel);
+        var m = extracted ?? Occ.MeshShape(st.Body, tol, ang, ensureMesh, cancel);
         var faceIndex = new Occ.ShapeIndex(st.Faces.Select(f => f.Shape).ToList());
-        var vertexFace = new float[m.Positions.Length / 3];
-        var claimed = new HashSet<int>();
-        for (var g = 0; g + 2 < m.FaceGroups.Length; g += 3)
-        {
-            cancel.ThrowIfCancellationRequested();
-            var start = m.FaceGroups[g];
-            var count = m.FaceGroups[g + 1];
-            var hash = m.FaceGroups[g + 2];
-            var cands = faceIndex.FindHash(hash);
-            var fi = PickClaimed(cands, claimed, 0);
-            claimed.Add(fi);
-            for (var t = start; t < start + count; t++) vertexFace[m.Indices[t]] = fi;
-        }
+        var vertexFace = VertexFaces(m, faceIndex, cancel);
         var edges = EdgesOf(st, cancel);
         var edgeIndex = new Occ.ShapeIndex(edges.Select(e => e.Shape).ToList());
         var em = Occ.MeshEdgesOf(st.Body, tol, ang, cancel);
@@ -690,6 +686,97 @@ public sealed partial class ModelBuilder
             ChordTolerance = tol,
             EdgePull = edgePull,
         }, edges);
+    }
+
+    /// <summary>Face index of every vertex: the face whose triangles the vertex belongs to.</summary>
+    private static float[] VertexFaces(RawMesh m, Occ.ShapeIndex faceIndex, CancellationToken cancel)
+    {
+        var vertexFace = new float[m.Positions.Length / 3];
+        var claimed = new HashSet<int>();
+        for (var g = 0; g + 2 < m.FaceGroups.Length; g += 3)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var start = m.FaceGroups[g];
+            var count = m.FaceGroups[g + 1];
+            var hash = m.FaceGroups[g + 2];
+            var cands = faceIndex.FindHash(hash);
+            var fi = PickClaimed(cands, claimed, 0);
+            claimed.Add(fi);
+            for (var t = start; t < start + count; t++) vertexFace[m.Indices[t]] = fi;
+        }
+        return vertexFace;
+    }
+
+    // The finest level costs seconds. The faces the camera is looking at are meshed first and that mix
+    // - those faces fine, the rest still as coarse as they were - goes straight to the screen, so what
+    // is being looked at is sharp in a fraction of the wait; the remaining faces follow into the same
+    // mesh. Every face is meshed exactly once, which is what keeps the split cheaper than one pass.
+    private MeshCache MeshStateProgressive(BuildState st, BuildRequest req, MeshCache shown, Action<BuildResult> partial,
+        CancellationToken cancel)
+    {
+        var body = st.Body!;
+        var (tol, ang) = MeshParams(body, req.Quality);
+        var faces = Occ.SubShapes(body, TopoKind.face);
+        var first = new List<Sh>();
+        var order = new List<int>();
+        var taken = new bool[faces.Count];
+        foreach (var i in req.FaceOrder ?? Array.Empty<int>())
+        {
+            if (i < 0 || i >= faces.Count || taken[i]) continue;
+            taken[i] = true;
+            first.Add(faces[i]);
+            order.Add(i);
+        }
+        var rest = new List<Sh>(Math.Max(0, faces.Count - first.Count));
+        for (var i = 0; i < faces.Count; i++) if (!taken[i]) rest.Add(faces[i]);
+        var faceIndex = new Occ.ShapeIndex(st.Faces.Select(f => f.Shape).ToList());
+        var edges = EdgesOf(st, cancel);
+        // Only the faces that fit in a fraction of a second go out first: one large face can cost more
+        // than the rest of the pass, and waiting for it would defeat the point of the split.
+        var clock = Stopwatch.StartNew();
+        var done = 0;
+        for (var i = 0; i < first.Count; i += 16)
+        {
+            if (clock.ElapsedMilliseconds > 200) break;
+            var chunk = first.GetRange(i, Math.Min(16, first.Count - i));
+            cancel.ThrowIfCancellationRequested();
+            Occ.MeshFaces(chunk, tol, ang, cancel);
+            done = i + chunk.Count;
+        }
+        if (done > 0 && done < faces.Count)
+        {
+            var m = Occ.MeshShape(body, tol, ang, false);
+            // The coarse edge lines and vertices stay up for the fraction of a second this is shown:
+            // they lie on the same curves, and rebuilding them here would cost most of the rest.
+            var mixed = DescribeMesh(st, new MeshData
+            {
+                Positions = m.Positions,
+                Normals = m.Normals,
+                Indices = m.Indices,
+                VertexFace = VertexFaces(m, faceIndex, cancel),
+                EdgePositions = shown.Mesh?.EdgePositions ?? Array.Empty<float>(),
+                EdgeIds = shown.Mesh?.EdgeIds ?? Array.Empty<float>(),
+                Vertices = shown.Mesh?.Vertices ?? Array.Empty<float>(),
+                ChordTolerance = tol,
+                EdgePull = shown.Mesh?.EdgePull ?? Array.Empty<float>(),
+            }, edges);
+            partial(new BuildResult
+            {
+                Mesh = mixed.Mesh,
+                Faces = mixed.Faces,
+                Edges = mixed.Edges,
+                Bbox = BoxOf(body),
+                Status = new List<FeatureStatus>(),
+            });
+        }
+        for (var i = 0; i < done; i++) taken[order[i]] = true;
+        rest.Clear();
+        for (var i = 0; i < faces.Count; i++) if (!taken[i]) rest.Add(faces[i]);
+        cancel.ThrowIfCancellationRequested();
+        // The finished mesh is still the ordinary whole-body pass, so nothing that was on screen as a
+        // preview can leave the final tessellation different: these faces it finds already fine and
+        // only the rest is left to do.
+        return MeshState(st, req.Quality, true, cancel);
     }
 
     private static MeshCache DescribeMesh(BuildState st, MeshData mesh, List<NamedEdge> edges)

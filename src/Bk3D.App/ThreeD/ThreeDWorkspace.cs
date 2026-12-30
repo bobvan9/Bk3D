@@ -604,7 +604,7 @@ internal sealed partial class ThreeDWorkspace : Control
                 if (!win.Stale) break;
                 var seq = win.RebuildRequest;
                 var session = win.Session;
-                var input = session.CaptureBuild(AdaptiveQuality(win));
+                var input = session.CaptureBuild(AdaptiveQuality(win), ViewFaceOrder(win, session));
                 var shown = session.CaptureShown();
                 var cts = new CancellationTokenSource();
                 _buildRequest = cts;
@@ -636,6 +636,7 @@ internal sealed partial class ThreeDWorkspace : Control
                         return;
                     }
                     session.ApplyPartial(preview);
+                    AppLog.Info($"3D partial: tris={(preview.Mesh?.Indices.Length ?? 0) / 3} faces={preview.Faces.Count}");
                     _viewport.SyncModel(settleFit: false, isPartial: true);
                 }
                 // A fast merge finishes before the next tick and needs no intermediate GPU upload.
@@ -825,8 +826,45 @@ internal sealed partial class ThreeDWorkspace : Control
     // is built behind it once the view stops moving.
     private double? AdaptiveQuality(PartWindow win) => win.CoarseFirst ? 1 : win.FineMesh ? ModelBuilder.MaxQuality : null;
 
-    private void ResetMeshDetail(PartWindow win)
+    // The faces the camera is looking at, biggest on screen first. The finest mesh takes seconds; the
+    // build sharpens these first and puts that mix up, so what is being looked at is sharp long before
+    // the rest of the model is. Fewer faces than this and the split saves nothing worth showing.
+    private int[]? ViewFaceOrder(PartWindow win, ThreeDSession session)
     {
+        if (!win.FineMesh || session.Mesh is null || session.Faces.Count < 64) return null;
+        var cam = _viewport.Camera;
+        var vp = cam.ViewProj();
+        var eye = cam.Eye;
+        var half = cam.Height * 0.5 / Math.Tan(cam.Fov * 0.5);
+        var scored = new List<(int Ix, double Score)>();
+        var total = 0.0;
+        for (var i = 0; i < session.Faces.Count; i++)
+        {
+            var f = session.Faces[i];
+            var (x, y, z) = cam.Project(f.Center, vp);
+            if (!(z > 0) || z > 1) continue;
+            if (x < -8 || y < -8 || x > cam.Width + 8 || y > cam.Height + 8) continue;
+            var dist = Math.Max(1e-6, Vec.Dist(eye, f.Center));
+            var radius = Math.Sqrt(Math.Max(f.Area, 0) / Math.PI) / dist * half;
+            var score = radius * radius;
+            if (!(score >= 6)) continue;
+            scored.Add((i, score));
+            total += score;
+        }
+        if (scored.Count == 0) return null;
+        scored.Sort((a, b) => b.Score.CompareTo(a.Score));
+        var order = new List<int>(Math.Min(scored.Count, 512));
+        var taken = 0.0;
+        foreach (var (ix, score) in scored)
+        {
+            order.Add(ix);
+            taken += score;
+            if (taken >= total * 0.6 || order.Count >= 512) break;
+        }
+        return order.ToArray();
+    }
+
+    private void ResetMeshDetail(PartWindow win)    {
         win.FineMesh = false;
         win.FineBlocked = false;
         win.CoarseFirst = false;

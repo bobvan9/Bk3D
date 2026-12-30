@@ -16,6 +16,8 @@ public sealed class BuildRequest
     public Dictionary<string, Sh>? Prepared { get; set; }
     /// <summary>Mesh quality: 0 coarse, 1 normal, 2 fine.</summary>
     public double Quality { get; set; }
+    /// <summary>Faces to mesh first when a finer mesh is built, biggest on screen first.</summary>
+    public int[]? FaceOrder { get; set; }
 }
 
 public sealed class AxisInfo
