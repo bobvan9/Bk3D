@@ -57,13 +57,19 @@ public sealed partial class Renderer
         // The device's filter is the 2x2 the shader was written out for. A factor past the one the
         // public setter can reach would average the wrong taps, so it stays with the rasteriser.
         if (ss > 2) return false;
+        var profStart = _profPath is not null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         if (_lines.Count != 0 || _points.Count != 0 || _tris.Count != 0) GpuOverlayBatches(ClipVec());
+        if (profStart != 0)
+            _profOverlayTicks = System.Diagnostics.Stopwatch.GetTimestamp() - profStart;
+        var profAfterOverlay = _profPath is not null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         if (ss == 1 && !WantsGpuFxaa())
         {
             // Nothing to filter and nothing to smooth: the raster target is the frame, so this is the
             // one readback and the depth stays where it is.
             gpu.Readback(_outPixels);
             GpuComposited = true;
+            if (profAfterOverlay != 0)
+                _profReadbackTicks = System.Diagnostics.Stopwatch.GetTimestamp() - profAfterOverlay;
             return true;
         }
         _gpuResolve ??= new GpuResolvePass(gpu);
@@ -79,6 +85,8 @@ public sealed partial class Renderer
             gpu.ReadbackResolve(_outPixels);
         }
         GpuComposited = true;
+        if (profAfterOverlay != 0)
+            _profReadbackTicks = System.Diagnostics.Stopwatch.GetTimestamp() - profAfterOverlay;
         return true;
     }
 

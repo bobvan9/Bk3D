@@ -656,9 +656,13 @@ public sealed partial class Renderer
         }
         var interactive = _interactive;
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var profFaces = 0L;
+        var profComposite = 0L;
         try
         {
+            if (_profPath is not null) { _profOverlayTicks = 0; _profReadbackTicks = 0; }
             TryGpuFaces();
+            if (_profPath is not null) profFaces = System.Diagnostics.Stopwatch.GetTimestamp();
             // Either the device finished the frame in its own target, or the rasteriser composites the
             // overlays the GPU pass cannot and then filters and smooths the arrays it read back.
             if (!TryGpuComposite())
@@ -670,6 +674,7 @@ public sealed partial class Renderer
                 Downsample();
                 Fxaa();
             }
+            if (_profPath is not null) profComposite = System.Diagnostics.Stopwatch.GetTimestamp();
         }
         finally
         {
@@ -681,6 +686,7 @@ public sealed partial class Renderer
         // A pumped host paints the published buffer, not these arrays, which it may not read while
         // the next frame is being written into them.
         if (_pump is not null) Publish();
+        if (profComposite != 0) RecordProfLocked(started, profFaces, profComposite, System.Diagnostics.Stopwatch.GetTimestamp());
     }
 
     /// <summary>Width of a topological edge and of the section outline, in CSS pixels.</summary>
