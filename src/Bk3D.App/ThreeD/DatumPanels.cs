@@ -214,6 +214,51 @@ internal abstract class DatumPanelBase : PropertyPanel
         }
     }
 
+    /// <summary>Origin (midpoint) and unit direction of a straight line read off an edge or a datum axis.</summary>
+    protected bool TryLine(SelItem? item, out Vec3 origin, out Vec3 dir)
+    {
+        origin = default;
+        dir = default;
+        if (item == null) return false;
+        Vec3? raw;
+        switch (item.Kind)
+        {
+            case SelKinds.Edge:
+                if (item.Index < 0 || item.Index >= app.Edges.Count) return false;
+                origin = app.Edges[item.Index].Mid;
+                raw = app.Edges[item.Index].Dir;
+                break;
+            case SelKinds.SectionEdge:
+                if (app.SectionEdgeOf(item) is not { } sectionEdge) return false;
+                origin = sectionEdge.Mid;
+                raw = sectionEdge.Dir;
+                break;
+            case SelKinds.DatumAxis:
+                if (FindDatum(item.Name, DatumKind.Axis) is not { } axis || axis.Direction is not Vec3 axisDir) return false;
+                origin = axis.Origin;
+                raw = axisDir;
+                break;
+            default:
+                return false;
+        }
+        if (raw is not Vec3 v || !DatumGeometry.Finite(origin)) return false;
+        var len = Vec.Len(v);
+        if (!double.IsFinite(len) || len < 1e-9) return false;
+        dir = v * (1 / len);
+        return true;
+    }
+
+    protected SelBoxItem? ConvertLine(SelItem it) =>
+        TryLine(it, out _, out _) ? new SelBoxItem { Item = it, Data = it, Label = LineLabel(it) } : null;
+
+    protected string LineLabel(SelItem it) => it.Kind switch
+    {
+        SelKinds.Edge => Loc.F("Edge <{0}>", it.Index + 1),
+        SelKinds.SectionEdge => Loc.F("Section Edge <{0}>", it.Index + 1),
+        SelKinds.DatumAxis => DatumVisuals.LabelForId(app.Store.Doc, it.Name),
+        _ => Loc.T("Line"),
+    };
+
     protected string AxisLabel(SelItem it)
     {
         switch (it.Kind)
@@ -245,7 +290,9 @@ internal sealed class DatumPlanePanel : DatumPanelBase
 {
     private const string ModeFace = "face";
     private const string ModeThreePoints = "threePoints";
-    private const string ModePointParallel = "pointParallel";
+    private const string ModePointParallel = "facePoint";
+    private const string ModeFaceLine = "faceLine";
+    private const string ModeTwoLines = "twoLines";
     private const string ModeAxisAngle = "axisAngle";
     private const string ModeAxisPoint = "axisPoint";
 
@@ -253,6 +300,10 @@ internal sealed class DatumPlanePanel : DatumPanelBase
     // need a second pick, which is exactly what the user objected to after selecting a face.
     private string _mode = ModeFace;
     private SelBoxItem? _faceItem;
+    private SelBoxItem? _flPlane;
+    private SelBoxItem? _flLine;
+    private SelBoxItem? _tlLineA;
+    private SelBoxItem? _tlLineB;
     private List<SelBoxItem> _points = new();
     private SelBoxItem? _ppPoint;
     private SelBoxItem? _ppPlane;
@@ -276,7 +327,9 @@ internal sealed class DatumPlanePanel : DatumPanelBase
         {
             (ModeFace, Loc.T("Face / Plane")),
             (ModeThreePoints, Loc.T("Three Points")),
-            (ModePointParallel, Loc.T("Point + Parallel Plane")),
+            (ModePointParallel, Loc.T("Face + Point")),
+            (ModeFaceLine, Loc.T("Face + Line (perpendicular)")),
+            (ModeTwoLines, Loc.T("Two Lines")),
             (ModeAxisAngle, Loc.T("Axis + Angle to Plane")),
             (ModeAxisPoint, Loc.T("Axis + Point")),
         };
@@ -294,6 +347,7 @@ internal sealed class DatumPlanePanel : DatumPanelBase
         var pointFilter = new PickFilter { Face = true, Edge = true, Vertex = true };
         var planeFilter = new PickFilter { PlanarOnly = true, Plane = true, DatumPlane = true };
         var axisFilter = new PickFilter { Face = true, Edge = true, RadiusOnly = true, DatumAxis = true };
+        var lineFilter = new PickFilter { Edge = true, LinearOnly = true, DatumAxis = true };
 
         switch (_mode)
         {
@@ -339,7 +393,45 @@ internal sealed class DatumPlanePanel : DatumPanelBase
                     UpdatePreview();
                 }, single: true, placeholder: "Select a plane or planar face", icon: "datumPlane");
                 if (_ppPlane != null) planeBox.SetItems(new List<SelBoxItem> { _ppPlane });
-                nodes.Add(PanelKit.Sec(Loc.T("Selections"), new PmNode?[] { pointBox.Node, planeBox.Node }));
+                nodes.Add(PanelKit.Sec(Loc.T("Selections"), new PmNode?[] { planeBox.Node, pointBox.Node }));
+                break;
+            }
+            case ModeFaceLine:
+            {
+                var planeBox = new SelectionBox(this, "Plane", planeFilter, ConvertRefPlane, items =>
+                {
+                    _flPlane = items.Count > 0 ? items[^1] : null;
+                    ClearMessage();
+                    UpdatePreview();
+                }, single: true, placeholder: "Select a plane or planar face", icon: "datumPlane");
+                if (_flPlane != null) planeBox.SetItems(new List<SelBoxItem> { _flPlane });
+                var lineBox = new SelectionBox(this, "Line", lineFilter, ConvertLine, items =>
+                {
+                    _flLine = items.Count > 0 ? items[^1] : null;
+                    ClearMessage();
+                    UpdatePreview();
+                }, single: true, placeholder: "Select a straight edge or datum axis", icon: "datumAxis");
+                if (_flLine != null) lineBox.SetItems(new List<SelBoxItem> { _flLine });
+                nodes.Add(PanelKit.Sec(Loc.T("Selections"), new PmNode?[] { planeBox.Node, lineBox.Node }));
+                break;
+            }
+            case ModeTwoLines:
+            {
+                var lineA = new SelectionBox(this, "Line", lineFilter, ConvertLine, items =>
+                {
+                    _tlLineA = items.Count > 0 ? items[^1] : null;
+                    ClearMessage();
+                    UpdatePreview();
+                }, single: true, placeholder: "Select a straight edge or datum axis", icon: "datumAxis");
+                if (_tlLineA != null) lineA.SetItems(new List<SelBoxItem> { _tlLineA });
+                var lineB = new SelectionBox(this, "Line", lineFilter, ConvertLine, items =>
+                {
+                    _tlLineB = items.Count > 0 ? items[^1] : null;
+                    ClearMessage();
+                    UpdatePreview();
+                }, single: true, placeholder: "Select a straight edge or datum axis", icon: "datumAxis");
+                if (_tlLineB != null) lineB.SetItems(new List<SelBoxItem> { _tlLineB });
+                nodes.Add(PanelKit.Sec(Loc.T("Selections"), new PmNode?[] { lineA.Node, lineB.Node }));
                 break;
             }
             case ModeAxisAngle:
@@ -396,7 +488,9 @@ internal sealed class DatumPlanePanel : DatumPanelBase
     {
         ModeFace => Loc.T("Pick a plane or planar face. The datum plane is that face, with no further pick."),
         ModeThreePoints => Loc.T("Pick three non-collinear points on the model. The plane passes through all three points."),
-        ModePointParallel => Loc.T("Pick a point and a plane or planar face. The new plane passes through the point and is parallel to the selected plane."),
+        ModePointParallel => Loc.T("Pick a plane or planar face, then a point. The new plane is parallel to that face and passes through the point."),
+        ModeFaceLine => Loc.T("Pick a plane or planar face, then a straight edge or datum axis. The new plane contains that line and is perpendicular to the face."),
+        ModeTwoLines => Loc.T("Pick two straight edges or datum axes. The new plane contains both lines; skew lines have no common plane."),
         ModeAxisAngle => Loc.T("Pick an axis and a plane or planar face, then enter the angle. The new plane contains the axis and makes the given angle with the selected plane."),
         _ => Loc.T("Pick an axis and a point. The new plane contains both the axis and the point."),
     };
@@ -461,6 +555,80 @@ internal sealed class DatumPlanePanel : DatumPanelBase
                     return null;
                 }
                 return new DatumEntity { Kind = DatumKind.Plane, Origin = point.P, Direction = normal, XDirection = frame.X };
+            }
+            case ModeFaceLine:
+            {
+                if (_flPlane?.Data is not SelItem faceItem || !TryRefFrame(faceItem, out var faceFrame))
+                {
+                    error = Loc.T("Select a plane or planar face.");
+                    return null;
+                }
+                if (!TryLine(_flLine?.Data as SelItem, out var lineOrigin, out var lineDir))
+                {
+                    error = Loc.T("Select a straight edge or datum axis.");
+                    return null;
+                }
+                var faceNormal = Vec.Normalize(faceFrame.N);
+                var planeNormal = Vec.Cross(lineDir, faceNormal);
+                if (Vec.Len(faceNormal) < 0.5 || Vec.Len(planeNormal) < 1e-6)
+                {
+                    error = Loc.T("The line is normal to the face, so the plane is not unique.");
+                    return null;
+                }
+                return new DatumEntity
+                {
+                    Kind = DatumKind.Plane,
+                    Origin = lineOrigin,
+                    Direction = Vec.Normalize(planeNormal),
+                    XDirection = lineDir,
+                };
+            }
+            case ModeTwoLines:
+            {
+                if (!TryLine(_tlLineA?.Data as SelItem, out var aOrigin, out var aDir)
+                    || !TryLine(_tlLineB?.Data as SelItem, out var bOrigin, out var bDir))
+                {
+                    error = Loc.T("Select two straight edges or datum axes.");
+                    return null;
+                }
+                var cross = Vec.Cross(aDir, bDir);
+                if (Vec.Len(cross) > 1e-6)
+                {
+                    // Non-parallel: they share a plane only when they actually intersect or are coplanar.
+                    var normalCand = Vec.Normalize(cross);
+                    var gap = Math.Abs(Vec.Dot(Vec.Sub(bOrigin, aOrigin), normalCand));
+                    if (gap > 1e-6 * (1 + Vec.Dist(aOrigin, bOrigin)))
+                    {
+                        error = Loc.T("The two lines do not lie in one plane.");
+                        return null;
+                    }
+                    var w = Vec.Sub(aOrigin, bOrigin);
+                    var bdot = Vec.Dot(aDir, bDir);
+                    var denom = 1 - bdot * bdot;
+                    var t = denom > 1e-9 ? (bdot * Vec.Dot(bDir, w) - Vec.Dot(aDir, w)) / denom : 0;
+                    var common = aOrigin + aDir * t;
+                    return new DatumEntity
+                    {
+                        Kind = DatumKind.Plane,
+                        Origin = DatumGeometry.Finite(common) ? common : aOrigin,
+                        Direction = normalCand,
+                        XDirection = aDir,
+                    };
+                }
+                var offset = Vec.Sub(bOrigin, aOrigin);
+                var perpendicular = offset - aDir * Vec.Dot(offset, aDir);
+                if (Vec.Len(perpendicular) < 1e-6 * (1 + Vec.Len(offset)))
+                {
+                    error = Loc.T("The two lines are collinear.");
+                    return null;
+                }
+                return new DatumEntity
+                {
+                    Kind = DatumKind.Plane,
+                    Origin = aOrigin,
+                    Direction = Vec.Normalize(Vec.Cross(aDir, perpendicular)),
+                    XDirection = aDir,
+                };
             }
             case ModeAxisAngle:
             {
