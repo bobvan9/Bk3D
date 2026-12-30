@@ -6,9 +6,15 @@ namespace Bk3D.ThreeD.Render;
 // fallback in Renderer.Fxaa.
 public sealed partial class Renderer
 {
-    // Largest raster target the supersampled frame may use (colour + depth +
-    // stencil ≈ 9 bytes per raster pixel): 1080p × 2 fits, 4K × 2 does not.
-    private const long MaxRasterPixels = 12_000_000;
+    // Largest raster target the supersampled frame may use (colour + depth + stencil + ghost
+    // buffers ≈ 14 bytes per raster pixel): 1080p × 2 fits, 4K × 2 (33M) does not. Measured on a
+    // 3542 × 1061 view (needs 15.0M for 2×): keeping 2× costs ~+0.8 ms on a still frame and ~+1.7 ms
+    // on a gesture frame, so the default stays at the 1× + FXAA budget that keeps dragging cheapest;
+    // BK3D_SS_CAP raises it for a machine that would rather have the sharper still frame.
+    private static readonly long MaxRasterPixels =
+        long.TryParse(Environment.GetEnvironmentVariable("BK3D_SS_CAP"), out var cap) && cap > 0
+            ? cap
+            : 12_000_000;
 
     private int _superSample = 1;
     // Active factor for the current size; workers receive it through CopyFrameState.
