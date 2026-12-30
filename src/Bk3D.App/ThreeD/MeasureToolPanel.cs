@@ -939,6 +939,24 @@ internal sealed class MeasureToolPanel : PropertyPanel
         };
     }
 
+    /// <summary>Two lines or two faces that are parallel only have a distance; as soon as they are not,
+    /// the angle is what the dimension is. A line that is not parallel to a face crosses it, so the
+    /// angle is the measurement there too. A pair with a point at one end always measures a distance.</summary>
+    private MeasureAnnotation? PairDimension(MeasureTool mode, SelItem a, SelItem b, double distance, Vec3 p1, Vec3 p2)
+    {
+        if (mode is MeasureTool.LineToLine or MeasureTool.FaceToFace or MeasureTool.LineToFace
+            && AngleOf(a, b) is double angle && !NearlyParallel(angle)
+            && AngleAnnotation(angle, a, b) is { IsValid: true } annotation)
+            return annotation;
+        return distance > 1e-9
+            ? new MeasureAnnotation { Kind = MeasureAnnotationKind.Distance, Value = distance, A = p1, B = p2 }
+            : null;
+    }
+
+    /// <summary>Parallel means 0 or 180 degrees, give or take the noise in two picked directions.</summary>
+    private static bool NearlyParallel(double angle) =>
+        Math.Min(Math.Abs(angle), Math.Abs(180 - Math.Abs(angle))) <= 0.05;
+
     private void MeasureNow(bool commit = false)
     {
         var doc = app.Store.Doc;
@@ -1034,9 +1052,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
                         if (mode == MeasureTool.LineToFace && AngleOf(a, b) is double ang)
                             rows.Add(("Angle", Units.FormatNumber(ang, 2) + "°"));
                         ShowLeader(p, foot);
-                        var distance = Math.Abs(signed);
-                        if (distance > 1e-9)
-                            candidate = new MeasureAnnotation { Kind = MeasureAnnotationKind.Distance, Value = distance, A = p, B = foot };
+                        candidate = PairDimension(mode, a, b, Math.Abs(signed), p, foot);
                     }
                 }
                 if (onEntity == null)
@@ -1060,8 +1076,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
                     if (mode is MeasureTool.LineToLine or MeasureTool.FaceToFace && AngleOf(a, b) is double dang)
                         rows.Add(("Angle", Units.FormatNumber(dang, 2) + "°"));
                     ShowLeader(dp1, dp2);
-                    if (dd > 1e-9)
-                        candidate = new MeasureAnnotation { Kind = MeasureAnnotationKind.Distance, Value = dd, A = dp1, B = dp2 };
+                    candidate = PairDimension(mode, a, b, dd, dp1, dp2);
                 }
                 else if (ta != null && tb != null)
                 {
@@ -1075,8 +1090,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
                             && AngleOf(a, b) is double ang)
                             rows.Add(("Angle", Units.FormatNumber(ang, 2) + "°"));
                         ShowLeader(r.P1, r.P2);
-                        if (r.Distance > 1e-9)
-                            candidate = new MeasureAnnotation { Kind = MeasureAnnotationKind.Distance, Value = r.Distance, A = r.P1, B = r.P2 };
+                        candidate = PairDimension(mode, a, b, r.Distance, r.P1, r.P2);
                     }
                     catch (Exception ex)
                     {
@@ -1094,11 +1108,22 @@ internal sealed class MeasureToolPanel : PropertyPanel
         {
             ShowLeader(null, null);
         }
+        // When the dimension is the angle, it is also the first line of the table.
+        if (candidate is { Kind: MeasureAnnotationKind.Angle })
+        {
+            var at = rows.FindIndex(r => r.Key == "Angle");
+            if (at > 0)
+            {
+                var row = rows[at];
+                rows.RemoveAt(at);
+                rows.Insert(0, row);
+            }
+        }
         _out?.SetRows(rows);
         var prompt = PromptFor(items);
         // Name the measurement the picks turned into, so an adaptive tool is never a surprise.
         if (prompt.Length == 0 && items.Count >= 2 && MeasureToolInfo.IsPair(tool))
-            prompt = Loc.T(MeasureToolInfo.Title(mode));
+            prompt = Loc.T(candidate is { Kind: MeasureAnnotationKind.Angle } ? "Angle" : MeasureToolInfo.Title(mode));
         SetMessage("", prompt);
         if (commit && candidate is { IsValid: true })
         {
