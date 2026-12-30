@@ -77,6 +77,14 @@ public sealed partial class Renderer
     private bool _facesOnGpu;
     private bool _edgesOnGpu;
     private bool _capOnGpu;
+    /// <summary>
+    /// Captured by the face pass: this frame wanted a section cut face and the GPU had none to draw.
+    /// The composite reads this rather than the live state, because the exact caps are rebuilt on the
+    /// UI thread and may arrive between the face pass and the composite of the same frame; deciding
+    /// on the live state sent that frame down the software path, which re-rasterises and re-filters
+    /// the whole 2x frame (a quarter of a second at 3244x2122).
+    /// </summary>
+    private bool _capMissingOnGpu;
     private volatile bool _gpuUnavailable;
     private int _gpuThread = -1;
     private bool _gpuAttempted;
@@ -128,6 +136,7 @@ public sealed partial class Renderer
             }
         }
         if (GpuEdgeOverlay(mesh, clip)) _edgesOnGpu = true;
+        _capMissingOnGpu = HasSection && !_capOnGpu && !SectionCapHidden;
         _facesOnGpu = true;
         return true;
     }

@@ -1008,52 +1008,81 @@ public sealed partial class Renderer
         public float[]? Positions;
     }
 
-    /// <summary>Segments where the section planes cut a mesh, clipped to the other active planes and cached until the planes or mesh change.</summary>
+    /// <summary>
+    /// Segments where the section planes cut a mesh, clipped to the other active planes and cached
+    /// until the planes or mesh change. Dragging a section plane changes the planes on every mouse
+    /// move, so this runs for every preview frame: it keeps its scratch buffers and writes each
+    /// triangle's two crossings straight into the output, with no per-triangle list.
+    /// </summary>
     private float[]? SectionOutline(MeshData? m)
     {
         var sections = _sections;
-        var key = sections.Length == 0 ? "" : string.Join("|", sections.Select(s =>
-            $"{s.Normal.X:R},{s.Normal.Y:R},{s.Normal.Z:R},{s.Offset:R}"));
+        if (m == null || sections.Length == 0) { _cut = null; return null; }
+        var key = SectionKey(sections);
         if (_cut != null && ReferenceEquals(_cut.Mesh, m) && _cut.Key == key) return _cut.Positions;
         _cut = null;
-        if (m == null || sections.Length == 0) return null;
         var P = m.Positions;
         var I = m.Indices;
-        var output = new List<float>();
+        _cutOut.Clear();
+        if (_cutD.Length < P.Length / 3) _cutD = new float[P.Length / 3];
+        var d = _cutD;
         var a = new Vec3(0, 0, 0);
         var b = new Vec3(0, 0, 0);
         for (var pi = 0; pi < sections.Length; pi++)
         {
             var sec = sections[pi];
             double nx = sec.Normal.X, ny = sec.Normal.Y, nz = sec.Normal.Z;
-            var d = new float[P.Length / 3];
-            for (var i = 0; i < d.Length; i++)
+            for (var i = 0; i < P.Length / 3; i++)
                 d[i] = (float)(P[i * 3] * nx + P[i * 3 + 1] * ny + P[i * 3 + 2] * nz - sec.Offset);
             for (var t = 0; t + 2 < I.Length; t += 3)
             {
-                var points = new List<Vec3>(4);
-                for (var e = 0; e < 3; e++)
+                // A plane crosses a triangle in at most two points; the first two crossings are them.
+                var found = 0;
+                var ax = 0.0; var ay = 0.0; var az = 0.0;
+                var bx = 0.0; var by = 0.0; var bz = 0.0;
+                for (var e = 0; e < 3 && found < 2; e++)
                 {
                     var u = I[t + e];
                     var v = I[t + (e + 1) % 3];
                     if ((d[u] > 0) == (d[v] > 0)) continue;
                     var k = d[u] / (d[u] - d[v]);
-                    points.Add(new Vec3(
-                        P[u * 3] + k * (P[v * 3] - P[u * 3]),
-                        P[u * 3 + 1] + k * (P[v * 3 + 1] - P[u * 3 + 1]),
-                        P[u * 3 + 2] + k * (P[v * 3 + 2] - P[u * 3 + 2])));
+                    var x = P[u * 3] + k * (P[v * 3] - P[u * 3]);
+                    var y = P[u * 3 + 1] + k * (P[v * 3 + 1] - P[u * 3 + 1]);
+                    var z = P[u * 3 + 2] + k * (P[v * 3 + 2] - P[u * 3 + 2]);
+                    if (found == 0) { ax = x; ay = y; az = z; }
+                    else { bx = x; by = y; bz = z; }
+                    found++;
                 }
-                if (points.Count < 2) continue;
-                a = points[0];
-                b = points[1];
+                if (found < 2) continue;
+                a = new Vec3(ax, ay, az);
+                b = new Vec3(bx, by, bz);
                 if (!ClipSegmentExcept(sections, pi, ref a, ref b)) continue;
-                output.Add((float)a.X); output.Add((float)a.Y); output.Add((float)a.Z);
-                output.Add((float)b.X); output.Add((float)b.Y); output.Add((float)b.Z);
+                _cutOut.Add((float)a.X); _cutOut.Add((float)a.Y); _cutOut.Add((float)a.Z);
+                _cutOut.Add((float)b.X); _cutOut.Add((float)b.Y); _cutOut.Add((float)b.Z);
             }
         }
-        var positions = output.Count > 0 ? output.ToArray() : null;
+        var positions = _cutOut.Count > 0 ? _cutOut.ToArray() : null;
         _cut = new SectionCut { Mesh = m, Key = key, Positions = positions };
         return positions;
+    }
+
+    private float[] _cutD = Array.Empty<float>();
+    private readonly List<float> _cutOut = new();
+
+    /// <summary>Identity of the active planes, rebuilt without per-plane formatting when they are unchanged.</summary>
+    private static string SectionKey(SectionPlane[] sections)
+    {
+        var sb = new System.Text.StringBuilder(sections.Length * 24);
+        for (var i = 0; i < sections.Length; i++)
+        {
+            var s = sections[i];
+            if (i > 0) sb.Append('|');
+            sb.Append(s.Normal.X.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+              .Append(s.Normal.Y.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+              .Append(s.Normal.Z.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+              .Append(s.Offset.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+        }
+        return sb.ToString();
     }
 
     private static bool ClipSegmentExcept(SectionPlane[] sections, int skipPlane, ref Vec3 a, ref Vec3 b)
