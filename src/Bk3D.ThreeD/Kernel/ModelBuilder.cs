@@ -12,6 +12,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
+using Bk3D.Core;
 using Bk3D.ThreeD.Formats.Stl;
 using Bk3D.ThreeD.Model;
 using OCC.Core.BRepGProp;
@@ -287,7 +288,16 @@ public sealed partial class ModelBuilder
         if (k is null || !ReferenceEquals(k.Body, state.Body) || !ReferenceEquals(k.MeshBody, state.MeshBody) || !ReferenceEquals(k.Faces, state.Faces)
             || (state.MeshBody == null && k.Quality != req.Quality) || meshCache is null)
         {
-            meshCache = MeshState(state, req.Quality, true, cancel);
+            var diskKey = MeshDiskKey(state, req);
+            if (diskKey != null && MeshDiskCache.TryLoad(diskKey, out var fromDisk))
+            {
+                meshCache = fromDisk;
+            }
+            else
+            {
+                meshCache = MeshState(state, req.Quality, true, cancel);
+                if (diskKey != null) MeshDiskCache.Save(diskKey, meshCache);
+            }
             meshKey = new MeshKey { Body = state.Body, MeshBody = state.MeshBody, Faces = state.Faces, Quality = req.Quality };
         }
         cancel.ThrowIfCancellationRequested();
@@ -304,6 +314,28 @@ public sealed partial class ModelBuilder
     }
 
     // ---- feature dispatch ----
+
+    /// <summary>
+    /// The key a built mesh is stored under, or null for anything a cache should not name: a mesh
+    /// body (it has its own cache), several imports, or an import whose content cannot be hashed.
+    /// The key carries the content, the import's placement and the quality, so a different file,
+    /// a moved part or a finer setting can never read another mesh.
+    /// </summary>
+    private string? MeshDiskKey(BuildState st, BuildRequest req)
+    {
+        if (st.Body == null || st.MeshBody != null) return null;
+        if (req.Features.Count != 1 || req.Features[0] is not ImportFeature f) return null;
+        var text = req.Blobs.TryGetValue(f.Blob, out var blobText) ? blobText : null;
+        if (!meshDigests.TryGetValue(f.Blob, out var digest))
+        {
+            digest = MeshDiskCache.DigestOf(text, f.SourcePath);
+            meshDigests[f.Blob] = digest;
+        }
+        if (digest == null) return null;
+        return digest + "-q" + (int)Math.Clamp(req.Quality, 0, MaxQuality) + "-" + HashString(StepText(f));
+    }
+
+    private readonly Dictionary<string, string?> meshDigests = new();
 
     private void Apply(Feature f, BuildState st, BuildRequest req, CancellationToken cancel = default)
     {
@@ -955,10 +987,7 @@ public sealed partial class ModelBuilder
                 StepOrder.AddLast(key);
                 return hit.Shape;
             }
-            var shape = sourcePath != null
-                ? Occ.ReadStepFile(sourcePath, progress, cancel, stagedProgress)
-                : Occ.ReadStep(text!, progress, cancel, stagedProgress);
-            shape = Occ.Repair(shape, cancel).Shape;
+            var shape = ReadStepShapeCached(text, sourcePath, progress, cancel, stagedProgress);
             cancel.ThrowIfCancellationRequested();
             if (cost <= CacheMaxEntryBytes)
             {
@@ -970,6 +999,136 @@ public sealed partial class ModelBuilder
             }
             return shape;
         }
+    }
+
+    /// <summary>
+    /// Reads a STEP import into a shape, through the BREP sidecar when one exists: STEP parsing
+    /// costs seconds on a large file, reading the same shape back as BREP costs a tenth of that.
+    /// The sidecar is keyed by the file's (or the text's) content, so it can never hand back a
+    /// shape for different geometry; a miss falls through to the reader and writes one for next time.
+    /// </summary>
+    private static Sh ReadStepShapeCached(string? text, string? sourcePath, Action<double>? progress,
+        CancellationToken cancel, Action<ReadStage, double>? stagedProgress)
+    {
+        var sidecar = BrepSidecarPath(text, sourcePath, cancel);
+        if (sidecar != null)
+        {
+            var cached = TryReadBrepSidecar(sidecar, cancel);
+            if (cached != null)
+            {
+                stagedProgress?.Invoke(ReadStage.Parsing, 0);
+                stagedProgress?.Invoke(ReadStage.Parsing, 1);
+                stagedProgress?.Invoke(ReadStage.Transferring, 1);
+                return cached;
+            }
+        }
+        var shape = sourcePath != null
+            ? Occ.ReadStepFile(sourcePath, progress, cancel, stagedProgress)
+            : Occ.ReadStep(text!, progress, cancel, stagedProgress);
+        shape = Occ.Repair(shape, cancel).Shape;
+        WriteBrepSidecar(sidecar, shape, cancel);
+        return shape;
+    }
+
+    private const string BrepSidecarFolder = "StepBrep";
+    private const long BrepSidecarMaxTotal = 768L << 20;
+    private const int BrepSidecarMaxFiles = 48;
+
+    private static string BrepSidecarDirectory()
+    {
+        var root = Environment.GetEnvironmentVariable("BK3D_DATA") ??
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Bk3D");
+        return Path.Combine(root, "Cache", BrepSidecarFolder);
+    }
+
+    /// <summary>The sidecar file for this import, or null where a cache cannot be trusted to name it.</summary>
+    private static string? BrepSidecarPath(string? text, string? sourcePath, CancellationToken cancel)
+    {
+        try
+        {
+            byte[] digest;
+            if (!string.IsNullOrEmpty(text))
+            {
+                digest = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(text!));
+            }
+            else if (!string.IsNullOrWhiteSpace(sourcePath))
+            {
+                using var stream = new FileStream(sourcePath!, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024);
+                digest = System.Security.Cryptography.SHA256.HashData(stream);
+            }
+            else return null;
+            cancel.ThrowIfCancellationRequested();
+            return Path.Combine(BrepSidecarDirectory(), Convert.ToHexString(digest) + ".brep");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The shape a sidecar holds, or null when it is missing, unreadable or empty.</summary>
+    private static Sh? TryReadBrepSidecar(string path, CancellationToken cancel)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            cancel.ThrowIfCancellationRequested();
+            var shape = Occ.ReadBrep(File.ReadAllText(path));
+            cancel.ThrowIfCancellationRequested();
+            return Occ.SubShapes(shape, TopoKind.vertex).Count == 0 ? null : shape;
+        }
+        catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
+        {
+            try { File.Delete(path); }
+            catch (Exception inner) when (inner is IOException or UnauthorizedAccessException) { }
+            return null;
+        }
+    }
+
+    /// <summary>Stores a converted shape so the next open of the same file skips the STEP parse.</summary>
+    private static void WriteBrepSidecar(string? path, Sh shape, CancellationToken cancel)
+    {
+        if (path == null) return;
+        string? temp = null;
+        try
+        {
+            var dir = Path.GetDirectoryName(path)!;
+            Directory.CreateDirectory(dir);
+            temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temp, Occ.WriteBrep(shape), new UTF8Encoding(false));
+            cancel.ThrowIfCancellationRequested();
+            File.Move(temp, path, true);
+            temp = null;
+            PruneBrepSidecars(dir);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Diagnostics.Report("3D STEP→BREP sidecar write skipped", e);
+        }
+        finally
+        {
+            if (temp != null)
+            {
+                try { File.Delete(temp); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    private static void PruneBrepSidecars(string dir)
+    {
+        try
+        {
+            long total = 0;
+            var files = new DirectoryInfo(dir).EnumerateFiles("*.brep").OrderByDescending(f => f.LastWriteTimeUtc).ToList();
+            for (var i = 0; i < files.Count; i++)
+            {
+                total += files[i].Length;
+                if (i < BrepSidecarMaxFiles && total <= BrepSidecarMaxTotal) continue;
+                try { files[i].Delete(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>
