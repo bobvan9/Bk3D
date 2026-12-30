@@ -140,17 +140,19 @@ def run(cmd):
 def publish_from_windows(msi, version, notes_path, host, port, user, key, do_share, verify):
     ssh_target = "%s@%s" % (user, host)
     ssh_base = ["-i", key, "-p", port, "-o", "StrictHostKeyChecking=no", "-o", "BatchMode=yes"]
+    # scp spells the port -P; -p means "preserve times" and would eat the port number as a file.
+    scp_base = ["-i", key, "-P", port, "-o", "StrictHostKeyChecking=no", "-o", "BatchMode=yes"]
     name = os.path.basename(msi)
     remote_msi = "/tmp/" + name
     remote_notes = "/tmp/bk3d-%s-notes.txt" % version
     remote_script = "/tmp/publish_bk3d.py"
 
     print("uploading %s (%d bytes) ..." % (name, os.path.getsize(msi)))
-    run(["scp"] + ssh_base + [msi, "%s:%s" % (ssh_target, remote_msi)])
-    run(["scp"] + ssh_base + [os.path.abspath(__file__), "%s:%s" % (ssh_target, remote_script)])
+    run(["scp"] + scp_base + [msi, "%s:%s" % (ssh_target, remote_msi)])
+    run(["scp"] + scp_base + [os.path.abspath(__file__), "%s:%s" % (ssh_target, remote_script)])
     remote_cmd = "python3 %s %s %s" % (remote_script, remote_msi, version)
     if notes_path:
-        run(["scp"] + ssh_base + [notes_path, "%s:%s" % (ssh_target, remote_notes)])
+        run(["scp"] + scp_base + [notes_path, "%s:%s" % (ssh_target, remote_notes)])
         remote_cmd += " " + remote_notes
     out = run(["ssh"] + ssh_base + [ssh_target, "set -e; " + remote_cmd + "; rm -f " + remote_msi + " " + remote_notes])
     sys.stdout.write(out)
