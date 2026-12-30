@@ -291,7 +291,22 @@ internal sealed class ThreeDViewport : Control
         session.FitPending = false;
         renderer.SetInteractive(true);
         SetGestureQuality(true);
+        RestartSettle(SETTLE_MS);
+    }
+
+    /// <summary>
+    /// How long after the last input the settled frame restores supersampling. The wheel takes a much
+    /// longer one: a wheel spin arrives one notch every 0.1 to 0.2 s, so at the pointer's 150 ms every
+    /// notch of a slow spin was followed by a 2x frame of 33 to 54 ms, and the zoom ran at the rhythm
+    /// of that frame instead of the notch.
+    /// </summary>
+    private const int SETTLE_MS = 150;
+    private const int SETTLE_WHEEL_MS = 700;
+
+    private void RestartSettle(int ms)
+    {
         settle.Stop();
+        settle.Interval = ms;
         settle.Start();
     }
 
@@ -312,8 +327,7 @@ internal sealed class ThreeDViewport : Control
     private void ScheduleSettle()
     {
         if (!renderer.Interactive) return;
-        settle.Stop();
-        settle.Start();
+        RestartSettle(SETTLE_MS);
     }
 
     private void Tick()
@@ -2538,7 +2552,11 @@ internal sealed class ThreeDViewport : Control
     {
         base.OnMouseWheel(e);
         if (annotationDrag != null) return;
+        var wProf = WheelProf();
+        var swAll = wProf ? System.Diagnostics.Stopwatch.StartNew() : null;
+        var t0 = wProf ? swAll!.ElapsedTicks : 0;
         BeginInteraction();
+        RestartSettle(SETTLE_WHEEL_MS);
         var s = ChromeStyle.Scale(this);
         var x = e.X / s;
         var y = e.Y / s;
@@ -2548,9 +2566,12 @@ internal sealed class ThreeDViewport : Control
             return;
         }
         var now = Environment.TickCount64;
+        var pick = -1.0;
         if (now - wheelT > 250 || Math.Abs(x - wheelX) > DRAG_PX || Math.Abs(y - wheelY) > DRAG_PX)
         {
+            var sp = wProf ? System.Diagnostics.Stopwatch.StartNew() : null;
             FocusZoomAt(x, y);
+            pick = sp is null ? -1 : sp.Elapsed.TotalMilliseconds;
             wheelX = x; wheelY = y;
         }
         wheelT = now;
@@ -2558,6 +2579,19 @@ internal sealed class ThreeDViewport : Control
         if (InvertZoom && (ModifierKeys & Keys.Control) == 0) dy = -dy;
         var k = (ModifierKeys & Keys.Control) != 0 ? 0.01 : 0.0018;
         renderer.Camera.ZoomAt(Math.Exp(Math.Max(-0.5, Math.Min(0.5, dy * k))), x, y);
+        if (wProf)
+        {
+            var ms = (swAll!.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            WheelProfLine($"wheel delta={e.Delta} pick={pick:F2} handler={ms:F2}");
+        }
+    }
+
+    private static readonly string? wheelProfPath = Environment.GetEnvironmentVariable("BK3D_PROF");
+    private static bool WheelProf() => wheelProfPath is not null;
+
+    private static void WheelProfLine(string line)
+    {
+        try { System.IO.File.AppendAllText(wheelProfPath + ".wheel", line + Environment.NewLine); } catch { }
     }
 
     private void FocusZoomAt(double x, double y)
