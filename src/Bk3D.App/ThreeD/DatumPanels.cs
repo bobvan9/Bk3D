@@ -243,12 +243,16 @@ internal abstract class DatumPanelBase : PropertyPanel
 
 internal sealed class DatumPlanePanel : DatumPanelBase
 {
+    private const string ModeFace = "face";
     private const string ModeThreePoints = "threePoints";
     private const string ModePointParallel = "pointParallel";
     private const string ModeAxisAngle = "axisAngle";
     private const string ModeAxisPoint = "axisPoint";
 
-    private string _mode = ModeThreePoints;
+    // A picked face or plane is itself the datum plane, so that is the default: the other methods all
+    // need a second pick, which is exactly what the user objected to after selecting a face.
+    private string _mode = ModeFace;
+    private SelBoxItem? _faceItem;
     private List<SelBoxItem> _points = new();
     private SelBoxItem? _ppPoint;
     private SelBoxItem? _ppPlane;
@@ -270,6 +274,7 @@ internal sealed class DatumPlanePanel : DatumPanelBase
     {
         var modes = new List<(string Value, string Label)>
         {
+            (ModeFace, Loc.T("Face / Plane")),
             (ModeThreePoints, Loc.T("Three Points")),
             (ModePointParallel, Loc.T("Point + Parallel Plane")),
             (ModeAxisAngle, Loc.T("Axis + Angle to Plane")),
@@ -292,6 +297,18 @@ internal sealed class DatumPlanePanel : DatumPanelBase
 
         switch (_mode)
         {
+            case ModeFace:
+            {
+                var box = new SelectionBox(this, "Plane", planeFilter, ConvertRefPlane, items =>
+                {
+                    _faceItem = items.Count > 0 ? items[^1] : null;
+                    ClearMessage();
+                    UpdatePreview();
+                }, single: true, placeholder: "Select a plane or planar face", icon: "datumPlane");
+                if (_faceItem != null) box.SetItems(new List<SelBoxItem> { _faceItem });
+                nodes.Add(PanelKit.Sec(Loc.T("Selections"), new PmNode?[] { box.Node }));
+                break;
+            }
             case ModeThreePoints:
             {
                 SelectionBox? box = null;
@@ -377,6 +394,7 @@ internal sealed class DatumPlanePanel : DatumPanelBase
 
     private string ModeDescription() => _mode switch
     {
+        ModeFace => Loc.T("Pick a plane or planar face. The datum plane is that face, with no further pick."),
         ModeThreePoints => Loc.T("Pick three non-collinear points on the model. The plane passes through all three points."),
         ModePointParallel => Loc.T("Pick a point and a plane or planar face. The new plane passes through the point and is parallel to the selected plane."),
         ModeAxisAngle => Loc.T("Pick an axis and a plane or planar face, then enter the angle. The new plane contains the axis and makes the given angle with the selected plane."),
@@ -390,6 +408,21 @@ internal sealed class DatumPlanePanel : DatumPanelBase
         error = null;
         switch (_mode)
         {
+            case ModeFace:
+            {
+                if (_faceItem?.Data is not SelItem face || !TryRefFrame(face, out var frame))
+                {
+                    error = Loc.T("Select a plane or planar face.");
+                    return null;
+                }
+                var normal = Vec.Normalize(frame.N);
+                if (Vec.Len(normal) < 0.5)
+                {
+                    error = Loc.T("The plane could not be created from these selections.");
+                    return null;
+                }
+                return new DatumEntity { Kind = DatumKind.Plane, Origin = frame.O, Direction = normal, XDirection = frame.X };
+            }
             case ModeThreePoints:
             {
                 var pts = _points

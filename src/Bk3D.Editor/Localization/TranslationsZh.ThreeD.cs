@@ -69,6 +69,7 @@ public static partial class TranslationsZh
         m["Datum axis created."] = "已创建基准轴。";
         m["Datum point created."] = "已创建基准点。";
         m["Method"] = "方式";
+        m["Face / Plane"] = "面/基准面";
         m["Three Points"] = "三点定面";
         m["Point + Parallel Plane"] = "一点+平行面";
         m["Axis + Angle to Plane"] = "轴+面成角度";
@@ -84,6 +85,7 @@ public static partial class TranslationsZh
         m["Select a cylindrical face, circular edge or datum axis"] = "选择圆柱面、圆边或基准轴";
         m["Select a cylindrical or arc face"] = "选择圆柱面或弧面";
         m["Pick three non-collinear points on the model. The plane passes through all three points."] = "在模型上拾取三个不共线的点，基准面通过这三个点。";
+        m["Pick a plane or planar face. The datum plane is that face, with no further pick."] = "拾取一个基准面或平面，基准面就是该面，不用再选点。";
         m["Pick a point and a plane or planar face. The new plane passes through the point and is parallel to the selected plane."] = "拾取一点和一个基准面或平面，新基准面通过该点并与所选平面平行。";
         m["Pick an axis and a plane or planar face, then enter the angle. The new plane contains the axis and makes the given angle with the selected plane."] = "拾取一个轴和一个基准面或平面，再输入角度。新基准面包含该轴，并与所选平面成指定角度。";
         m["Pick an axis and a point. The new plane contains both the axis and the point."] = "拾取一个轴和一个点，新基准面同时包含该轴和该点。";
