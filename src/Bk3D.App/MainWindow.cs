@@ -89,7 +89,7 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
         };
         Shown += (_, _) =>
         {
-            if (!IsDisposed) _ = UpdateService.OnStartupAsync(this);
+            if (!IsDisposed) _ = UpdateService.OnStartupAsync();
         };
         EnableFileDrop();
     }

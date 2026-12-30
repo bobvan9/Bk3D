@@ -35,16 +35,6 @@ internal sealed class UpdateDialog : ThreeDFormDialog
             new FootSpec(Loc.T("Update Now"), "update", primary: true));
     }
 
-    public static UpdateDialog WhatsNew(string version, string previous, string notes)
-    {
-        var body = notes.Length > 0 ? notes : Loc.T("This update includes improvements and fixes.");
-        return new UpdateDialog(Loc.T("What's New"),
-            Loc.F("Updated to Bk3D {0}", version),
-            previous.Length > 0 ? Loc.F("Previous version: {0}", previous) : Loc.T("Thanks for updating."),
-            body,
-            new FootSpec(Loc.IsZh ? "关闭" : "Close", "ok", primary: true));
-    }
-
     public static UpdateDialog UpToDate() =>
         new(Loc.T("Software Update"),
             Loc.T("Bk3D is up to date"),

@@ -601,24 +601,14 @@ internal static class UpdateService
     internal static string BuildFallbackInstallArguments(string msiPath) =>
         $"/i \"{msiPath}\" /passive /norestart BKRELAUNCHAPP=1";
 
-    /// <summary>Runs once after the main window appears and shows the post-update notice.</summary>
-    public static Task OnStartupAsync(Form owner)
+    /// <summary>Runs once after the main window appears; it only records the last run version.
+    /// The post-update "what's new" notice is deliberately not shown: users do not need it.</summary>
+    public static Task OnStartupAsync()
     {
         if (_startupDone) return Task.CompletedTask;
         _startupDone = true;
         var current = AppInfo.VersionText;
-        var (previous, latestVersion, latestNotes, upgraded) = MutateState(state =>
-        {
-            var prev = state.LastRunVersion;
-            var upg = prev.Length > 0 && IsNewer(current, prev);
-            state.LastRunVersion = current;
-            return (prev, state.LatestVersion, state.LatestNotes, upg);
-        });
-        if (upgraded)
-        {
-            var notes = SameVersion(latestVersion, current) ? latestNotes : "";
-            Show(owner, UpdateDialog.WhatsNew(current, previous, notes));
-        }
+        MutateState(state => state.LastRunVersion = current);
         return Task.CompletedTask;
     }
 
