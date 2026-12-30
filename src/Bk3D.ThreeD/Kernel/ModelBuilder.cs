@@ -1139,6 +1139,8 @@ public sealed partial class ModelBuilder
     }
 
     private const string BrepSidecarFolder = "StepBrep";
+    private const string BrepSidecarExtension = ".brepb";
+    private const string BrepTextSidecarExtension = ".brep";
     private const long BrepSidecarMaxTotal = 768L << 20;
     private const int BrepSidecarMaxFiles = 48;
 
@@ -1166,7 +1168,7 @@ public sealed partial class ModelBuilder
             }
             else return null;
             cancel.ThrowIfCancellationRequested();
-            return Path.Combine(BrepSidecarDirectory(), Convert.ToHexString(digest) + ".brep");
+            return Path.Combine(BrepSidecarDirectory(), Convert.ToHexString(digest) + BrepSidecarExtension);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -1179,9 +1181,22 @@ public sealed partial class ModelBuilder
     {
         try
         {
-            if (!File.Exists(path)) return null;
+            if (!File.Exists(path))
+            {
+                // A cache written before the binary format is still good: read it, then replace
+                // it with the compact form so the next open pays a fifth of the read.
+                var legacy = Path.ChangeExtension(path, BrepTextSidecarExtension);
+                if (!File.Exists(legacy)) return null;
+                var text = File.ReadAllText(legacy);
+                var converted = Occ.ReadBrep(text);
+                if (Occ.SubShapes(converted, TopoKind.vertex).Count == 0) return null;
+                WriteBrepSidecar(path, converted, CancellationToken.None);
+                try { File.Delete(legacy); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                return converted;
+            }
             cancel.ThrowIfCancellationRequested();
-            var shape = Occ.ReadBrep(File.ReadAllText(path));
+            var shape = Occ.ReadBrepBinary(path);
             cancel.ThrowIfCancellationRequested();
             return Occ.SubShapes(shape, TopoKind.vertex).Count == 0 ? null : shape;
         }
@@ -1203,7 +1218,7 @@ public sealed partial class ModelBuilder
             var dir = Path.GetDirectoryName(path)!;
             Directory.CreateDirectory(dir);
             temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(temp, Occ.WriteBrep(shape), new UTF8Encoding(false));
+            Occ.WriteBrepBinary(shape, temp);
             cancel.ThrowIfCancellationRequested();
             File.Move(temp, path, true);
             temp = null;
@@ -1228,7 +1243,7 @@ public sealed partial class ModelBuilder
         try
         {
             long total = 0;
-            var files = new DirectoryInfo(dir).EnumerateFiles("*.brep").OrderByDescending(f => f.LastWriteTimeUtc).ToList();
+            var files = new DirectoryInfo(dir).EnumerateFiles("*.brep*").OrderByDescending(f => f.LastWriteTimeUtc).ToList();
             for (var i = 0; i < files.Count; i++)
             {
                 total += files[i].Length;

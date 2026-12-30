@@ -20,6 +20,7 @@ using OCC.Core.BRepMesh;
 using OCC.Core.BRepOffsetAPI;
 using OCC.Core.BRepPrimAPI;
 using OCC.Core.BRepTools;
+using OCC.Core.BinTools;
 using OCC.Core.Bnd;
 using OCC.Core.GC;
 using OCC.Core.Geom;
@@ -140,6 +141,10 @@ public static partial class Occ
         if (shape is null || shape.IsNull()) return new RepairResult(shape!, false);
         try
         {
+            // A closed shape needs no repair. The gate is asked at a default precision first, because
+            // the tolerances below are scaled by the model size and measuring that costs seconds on a
+            // few thousand faces - the price of a repair that most imports do not need.
+            if (FreeEdgeCount(shape, 1e-3) == 0) return new RepairResult(shape, false);
             var box = Bbox(shape, cancel);
             var diag = box is { } b ? Vec.Dist(b.Min, b.Max) : 1;
             if (!(diag > 0) || !double.IsFinite(diag)) diag = 1;
@@ -1598,6 +1603,22 @@ public static partial class Occ
         {
             TryDelete(tmp);
         }
+    }
+
+    /// <summary>Writes the shape to a file in OCCT's binary BREP format: a third of the size of
+    /// the text form and around five times faster to read back.</summary>
+    public static void WriteBrepBinary(Sh shape, string path)
+    {
+        if (!BinTools.Write(shape, path) || !File.Exists(path)) throw new FeatureError("BREP export failed");
+    }
+
+    /// <summary>Reads a binary BREP file, as written by <see cref="WriteBrepBinary"/>.</summary>
+    public static Sh ReadBrepBinary(string path)
+    {
+        var shape = new TopoDS_Shape();
+        if (!BinTools.Read(shape, path)) throw new FeatureError("The BREP file could not be read");
+        if (IsEmpty(shape)) throw new FeatureError("The BREP file contains no geometry");
+        return shape;
     }
 
     private static string TempPath(string ext) => Path.Combine(Path.GetTempPath(), $"bk3d-{Guid.NewGuid():N}.{ext}");
