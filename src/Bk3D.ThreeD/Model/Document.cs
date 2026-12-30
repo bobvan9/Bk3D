@@ -209,6 +209,7 @@ public static class Document
                 if (JsonUtil.NumArray(ao["labelOffset"], 2) is { } offset
                     && offset.All(v => double.IsFinite(v)) && (offset[0] != 0 || offset[1] != 0))
                     clean["labelOffset"] = new JsonArray(offset[0], offset[1]);
+                if (JsonUtil.Bool(ao["onSection"]) == true) clean["onSection"] = true;
                 if (kind == MeasureAnnotationKind.Angle
                     && UnitRayOf(ao["rayA"]) is Vec3 rayA && UnitRayOf(ao["rayB"]) is Vec3 rayB)
                 {

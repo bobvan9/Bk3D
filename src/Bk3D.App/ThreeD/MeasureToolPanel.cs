@@ -844,7 +844,12 @@ internal sealed class MeasureToolPanel : PropertyPanel
         }
         _out?.SetRows(rows);
         SetMessage("", PromptFor(items));
-        if (commit && candidate is { IsValid: true }) _ = app.AddMeasureAnnotation(candidate);
+        if (commit && candidate is { IsValid: true })
+        {
+            // A dimension anchored on the cut belongs to the cut: keep it only while the section exists.
+            candidate.OnSection = items.Any(it => SelItem.IsSectionKind(it.Kind));
+            _ = app.AddMeasureAnnotation(candidate);
+        }
     }
 
     private void ShowLeader(Vec3? a, Vec3? b) => MeasureUi.ShowLeader(app, a, b);

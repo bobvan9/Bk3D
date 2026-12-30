@@ -337,6 +337,33 @@ public class MeasureAnnotationTests
     }
 
     [Fact]
+    public void SectionFlagSurvivesRoundTripAndOnlySectionDimensionsGo()
+    {
+        var doc = Document.NewDocument("Section");
+        var onCut = Distance(10, Vec3.Zero, new Vec3(10, 0, 0));
+        onCut.OnSection = true;
+        var onSolid = Distance(20, Vec3.Zero, new Vec3(20, 0, 0));
+        doc.MeasureAnnotations = new() { onCut, onSolid };
+
+        foreach (var back in new[]
+        {
+            Document.ParsePart(Document.SerializePart(doc)),
+            Document.ParseDocument(Document.SerializeDocument(doc)),
+        })
+        {
+            Assert.True(back.MeasureAnnotations![0].OnSection);
+            Assert.False(back.MeasureAnnotations[1].OnSection);
+        }
+
+        var store = new DocStore(doc);
+        Assert.Equal(1, MeasureAnnotations.RemoveOnSection(store.Doc.MeasureAnnotations));
+        var left = Assert.Single(store.Doc.MeasureAnnotations!);
+        Near(20, left.Value);
+        Assert.Equal(0, MeasureAnnotations.RemoveOnSection(store.Doc.MeasureAnnotations));
+        Assert.Equal(0, MeasureAnnotations.RemoveOnSection(null));
+    }
+
+    [Fact]
     public void LabelsFollowDocumentUnitsAndPrecision()
     {
         var doc = Document.NewDocument("Labels");

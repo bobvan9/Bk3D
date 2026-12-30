@@ -2225,6 +2225,11 @@ internal sealed class ThreeDViewport : Control
             Capture = true;
             return;
         }
+        if (e.Button == MouseButtons.Right && TryDeleteAnnotation(x, y))
+        {
+            kind = GestureKind.None;
+            return;
+        }
         BeginGesture(e.Button, x, y);
         Capture = true;
     }
@@ -2419,6 +2424,30 @@ internal sealed class ThreeDViewport : Control
         session.Selection.SetHover(null);
         Cursor = Cursors.SizeAll;
         Invalidate();
+    }
+
+    /// <summary>A right click on a dimension label removes that dimension; undo brings it back.</summary>
+    private bool TryDeleteAnnotation(double x, double y)
+    {
+        var layouts = BuildAnnotationLayouts((float)renderer.Camera.Width, (float)renderer.Camera.Height,
+            System.Windows.Media.VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        for (var i = layouts.Count - 1; i >= 0; i--)
+        {
+            var l = layouts[i];
+            if (!HitLabel(l, (float)x, (float)y)) continue;
+            var index = l.Index;
+            hoverAnnotation = -1;
+            if (Cursor == Cursors.SizeAll) Cursor = Cursors.Default;
+            session.Store.Change(Loc.T("Delete Dimension"), doc =>
+            {
+                var annotations = doc.MeasureAnnotations;
+                if (annotations == null || index < 0 || index >= annotations.Count) return;
+                annotations.RemoveAt(index);
+            }, reason: "annotation");
+            Invalidate();
+            return true;
+        }
+        return false;
     }
 
     private bool TryBeginAnnotationDrag(double x, double y)

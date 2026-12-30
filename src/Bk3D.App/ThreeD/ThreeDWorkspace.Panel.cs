@@ -275,6 +275,7 @@ internal sealed partial class ThreeDWorkspace
         var r = _viewport.Renderer;
         if (!r.HasSection) return;
         r.ClearSections();
+        ForgetSectionDimensions();
         SyncSectionState();
         r.RequestRender();
     }
@@ -367,6 +368,7 @@ internal sealed partial class ThreeDWorkspace
         if (_viewport.Renderer.HasSection)
         {
             _viewport.Renderer.ClearSections();
+            ForgetSectionDimensions();
             SyncSectionState();
         }
     }

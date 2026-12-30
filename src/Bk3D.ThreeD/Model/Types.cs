@@ -113,6 +113,15 @@ public static class MeasureAnnotationKind
     public static bool IsKnown(string? kind) => kind is Distance or Radius or Diameter or Angle;
 }
 
+/// <summary>The rules a dimension list obeys when the section that produced it is switched off.</summary>
+public static class MeasureAnnotations
+{
+    /// <summary>Drops every dimension taken on a cut and keeps the ones taken on the solid.
+    /// Returns the number removed.</summary>
+    public static int RemoveOnSection(List<MeasureAnnotation>? list) =>
+        list is null ? 0 : list.RemoveAll(a => a is { OnSection: true });
+}
+
 /// <summary>A measurement anchored in world-space geometry of the part, in millimetres and degrees.</summary>
 public sealed class MeasureAnnotation
 {
@@ -129,6 +138,9 @@ public sealed class MeasureAnnotation
     public Vec3? RayA { get; set; }
     /// <summary>Angle dimensions: second unit ray direction in world space, from <see cref="A"/>.</summary>
     public Vec3? RayB { get; set; }
+    /// <summary>True when the dimension was taken on a section cut: closing that section takes the
+    /// dimension with it, because its anchors are cut geometry that no longer exists.</summary>
+    [JsonPropertyName("onSection")] public bool OnSection { get; set; }
 
     [JsonIgnore]
     public bool IsValid => MeasureAnnotationKind.IsKnown(Kind) && double.IsFinite(Value)
@@ -141,7 +153,7 @@ public sealed class MeasureAnnotation
     public MeasureAnnotation Clone() => new()
     {
         Kind = Kind, Value = Value, A = A, B = B,
-        LabelOffset = LabelOffset, RayA = RayA, RayB = RayB,
+        LabelOffset = LabelOffset, RayA = RayA, RayB = RayB, OnSection = OnSection,
     };
 
     public static string FormatLabel(MeasureAnnotation annotation, PartDocument doc) => annotation.Kind switch

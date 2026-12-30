@@ -375,6 +375,7 @@ internal sealed partial class ThreeDWorkspace
                 // The section window is pinned to the upper slot; closing it drops the cut with it.
                 if (_panel is SectionPanel) ClosePanel(false);
                 r.ClearSections();
+                ForgetSectionDimensions();
                 SyncSectionState();
                 r.RequestRender();
                 return;

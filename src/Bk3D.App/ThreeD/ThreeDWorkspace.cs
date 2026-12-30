@@ -495,6 +495,17 @@ internal sealed partial class ThreeDWorkspace : Control
         return (Near(a.A, b.A) && Near(a.B, b.B)) || (Near(a.A, b.B) && Near(a.B, b.A));
     }
 
+    /// <summary>Dimensions measured on a cut are pinned to geometry that only exists while that cut is
+    /// on screen: closing the section removes them, and anything measured on the solid stays.</summary>
+    internal void ForgetSectionDimensions()
+    {
+        var list = _session.Store.Doc.MeasureAnnotations;
+        if (list is not { Count: > 0 }) return;
+        if (!list.Any(a => a is { OnSection: true })) return;
+        _session.Store.Change(Loc.T("Delete Section Dimensions"),
+            doc => MeasureAnnotations.RemoveOnSection(doc.MeasureAnnotations), reason: "annotation");
+    }
+
     private void RefreshAll()
     {
         _viewport.ClearModel();
