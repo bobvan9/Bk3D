@@ -532,6 +532,9 @@ internal sealed partial class ThreeDWorkspace : Control
         if (doc.NodeColors is { Count: > 0 } nodes)
             foreach (var kv in nodes.OrderBy(kv => kv.Key, StringComparer.Ordinal))
                 sb.Append('|').Append(kv.Key).Append('=').Append(kv.Value);
+        if (doc.FaceColors is { Count: > 0 } faces)
+            foreach (var kv in faces.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                sb.Append("|f").Append(kv.Key).Append('=').Append(kv.Value);
         return sb.ToString();
     }
 
