@@ -108,6 +108,9 @@ internal sealed class ThreeDViewport : Control
     // notch: a spin that arrives faster than the frames used to apply every notch in one message
     // loop pass, which read as one big leap followed by a stall.
     private double wheelPending;
+    // Camera distance at the last zoom-to-fit: annotation text is sized against it so labels grow and
+    // shrink with the part instead of keeping a fixed on-screen size (the user asked for the former).
+    private double annoBaseDist = -1;
     private double originPx;
     private AnnotationDrag? annotationDrag;
     private int hoverAnnotation = -1;
@@ -375,7 +378,11 @@ internal sealed class ThreeDViewport : Control
         renderer.SetFaceColors(preview.Colors);
         cam.SceneRadius = Math.Max(100, ModelRadius() * 2);
         if (!keepView || (session.FitPending && session.Bbox == null))
-            cam.SetState(cam.FitState(ModelCenter(), ModelRadius(), Camera.Views[ViewNames.Trimetric]));
+        {
+            var fitState = cam.FitState(ModelCenter(), ModelRadius(), Camera.Views[ViewNames.Trimetric]);
+            annoBaseDist = fitState.Distance;
+            cam.SetState(fitState);
+        }
         if (keepView && cam.Width > 1 && cam.Height > 1) session.FitPending = false;
         renderer.RequestRender();
     }
@@ -921,17 +928,31 @@ internal sealed class ThreeDViewport : Control
         }
     }
 
+    /// <summary>
+    /// Annotation scale derived from the camera: 1 at the fit zoom, then proportional to how far the
+    /// view is zoomed in or out, clamped so a detail zoom does not turn the labels into billboards
+    /// and a far zoom keeps them readable.
+    /// </summary>
+    private float AnnoScale()
+    {
+        var baseDist = annoBaseDist > 0 ? annoBaseDist : renderer.Camera.Distance;
+        var ratio = baseDist / Math.Max(1e-9, renderer.Camera.Distance);
+        if (!double.IsFinite(ratio)) return 1f;
+        return (float)Math.Clamp(ratio, 0.65, 2.6);
+    }
+
     private void PaintPmiLabels(UiGraphics g, float width, float height)
     {
         var model = ShowPmi ? pmiWorldModel : null;
         if (model == null || model.Texts.Count == 0) return;
         var vp = renderer.Camera.ViewProj();
-        var font = ChromeStyle.Ui(14f);
+        var scale = AnnoScale();
+        var font = ChromeStyle.Ui(14f * scale);
         var fg = ThreeDTheme.Color("--warning");
         var bg = ThreeDTheme.Color("--panel", 225);
         var border = ThreeDTheme.Color("--border-strong", 210);
-        const float padX = 4f;
-        const float padY = 2f;
+        var padX = 4f * scale;
+        var padY = 2f * scale;
         foreach (var text in model.Texts)
         {
             if (string.IsNullOrWhiteSpace(text.Text)) continue;
@@ -965,10 +986,11 @@ internal sealed class ThreeDViewport : Control
         var doc = session.Store.Doc;
         var camera = renderer.Camera;
         var color = ThreeDTheme.Color("--selection");
-        var font = ChromeStyle.Ui(14f);
+        var scale = AnnoScale();
+        var font = ChromeStyle.Ui(14f * scale);
         if (doc.EnvelopeBox && session.Bbox is { } box)
             PaintEnvelope(g, box, camera, width, height, doc, font, color);
-        var layouts = BuildAnnotationLayouts(width, height, g.PixelsPerDip);
+        var layouts = BuildAnnotationLayouts(width, height, g.PixelsPerDip, scale);
         foreach (var layout in layouts)
         {
             if (layout.LabelCenter.X < -400 || layout.LabelCenter.X > width + 400
@@ -996,7 +1018,7 @@ internal sealed class ThreeDViewport : Control
         }
     }
 
-    private List<AnnotationLayout> BuildAnnotationLayouts(float width, float height, double pixelsPerDip)
+    private List<AnnotationLayout> BuildAnnotationLayouts(float width, float height, double pixelsPerDip, float scale)
     {
         var list = new List<AnnotationLayout>();
         var doc = session.Store.Doc;
@@ -1023,7 +1045,7 @@ internal sealed class ThreeDViewport : Control
                 (bbox.Min.Z + bbox.Max.Z) / 2);
             if (Project(boxCenter, out var projected)) refCenter = projected;
         }
-        var font = ChromeStyle.Ui(14f);
+        var font = ChromeStyle.Ui(14f * scale);
         SizeF SizeOf(string text)
         {
             var ft = WpfText.Make(text, font, Color.Black, pixelsPerDip, false, false, 0);
@@ -1047,7 +1069,7 @@ internal sealed class ThreeDViewport : Control
             {
                 if (!Project(annotation.A, out var a) || !Project(annotation.B, out var b)) continue;
                 var mid = Mid(a, b);
-                if (!BuildLinear(a, b, ts, offset, refCenter, 28f, out var linear, out var defaultCenter, out var labelCenter)
+                if (!BuildLinear(a, b, ts, offset, refCenter, 28f * scale, out var linear, out var defaultCenter, out var labelCenter)
                     || linear is null)
                 {
                     list.Add(MakeFallbackLayout(i, annotation, label, ts, mid, offset, hovered, dragging));
@@ -1143,8 +1165,8 @@ internal sealed class ThreeDViewport : Control
                     var a0 = MathF.Atan2(rayU.Y, rayU.X);
                     var midAngle = a0 + sweep / 2f;
                     var bis = new PointF(MathF.Cos(midAngle), MathF.Sin(midAngle));
-                    const float r0 = 42f;
-                    const float gap = 8f;
+                    var r0 = 42f * scale;
+                    var gap = 8f * scale;
                     var extent0 = MathF.Abs(bis.X) * ts.Width / 2f + MathF.Abs(bis.Y) * ts.Height / 2f;
                     var reach = r0 + gap + extent0;
                     var defaultCenter = new PointF(anchor.X + bis.X * reach, anchor.Y + bis.Y * reach);
@@ -1829,6 +1851,7 @@ internal sealed class ThreeDViewport : Control
         if (!Camera.Views.TryGetValue(name, out var rot)) return;
         if (remember) PushHistory();
         var st = renderer.Camera.FitState(ModelCenter(), ModelRadius(), rot);
+        annoBaseDist = st.Distance;
         if (animate) renderer.Camera.AnimateTo(st);
         else renderer.Camera.SetState(st);
     }
@@ -1837,6 +1860,7 @@ internal sealed class ThreeDViewport : Control
     {
         if (remember) PushHistory();
         var st = renderer.Camera.FitState(ModelCenter(), ModelRadius());
+        annoBaseDist = st.Distance;
         if (animate) renderer.Camera.AnimateTo(st);
         else renderer.Camera.SetState(st);
     }
@@ -1848,6 +1872,7 @@ internal sealed class ThreeDViewport : Control
         var center = session.Bbox != null ? ModelCenter() : fr.O;
         var proj = Vec.Sub(center, Vec.Scale(fr.N, Vec.Dot(Vec.Sub(center, fr.O), fr.N)));
         var st = renderer.Camera.FitState(proj, ModelRadius(), rot);
+        annoBaseDist = st.Distance;
         if (animate) renderer.Camera.AnimateTo(st);
         else renderer.Camera.SetState(st);
     }
@@ -2394,7 +2419,7 @@ internal sealed class ThreeDViewport : Control
     private void UpdateAnnotationHover(float x, float y)
     {
         var layouts = BuildAnnotationLayouts((float)renderer.Camera.Width, (float)renderer.Camera.Height,
-            System.Windows.Media.VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            System.Windows.Media.VisualTreeHelper.GetDpi(this).PixelsPerDip, AnnoScale());
         var hit = -1;
         for (var i = layouts.Count - 1; i >= 0; i--)
         {
@@ -2437,7 +2462,7 @@ internal sealed class ThreeDViewport : Control
     private bool TryDeleteAnnotation(double x, double y)
     {
         var layouts = BuildAnnotationLayouts((float)renderer.Camera.Width, (float)renderer.Camera.Height,
-            System.Windows.Media.VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            System.Windows.Media.VisualTreeHelper.GetDpi(this).PixelsPerDip, AnnoScale());
         for (var i = layouts.Count - 1; i >= 0; i--)
         {
             var l = layouts[i];
@@ -2460,7 +2485,7 @@ internal sealed class ThreeDViewport : Control
     private bool TryBeginAnnotationDrag(double x, double y)
     {
         var layouts = BuildAnnotationLayouts((float)renderer.Camera.Width, (float)renderer.Camera.Height,
-            System.Windows.Media.VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            System.Windows.Media.VisualTreeHelper.GetDpi(this).PixelsPerDip, AnnoScale());
         for (var i = layouts.Count - 1; i >= 0; i--)
         {
             var l = layouts[i];
@@ -2845,3 +2870,4 @@ internal sealed class ThreeDViewport : Control
         base.Dispose(disposing);
     }
 }
+
