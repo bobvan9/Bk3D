@@ -52,6 +52,22 @@ internal sealed partial class ThreeDWorkspace
     internal AssemblyNode? AppearanceTarget() =>
         _assembly == null ? null : SelectedAssemblyNode() is { HasAnyGeometry: true } node ? node : null;
 
+    /// <summary>The faces picked on their own in the graphics area (a click, a Ctrl+click or a box
+    /// selection), which Appearance colours one by one; empty when no face is selected.</summary>
+    internal List<string> SelectedFaceNames()
+    {
+        var names = new List<string>();
+        foreach (var item in _session.Selection.Items)
+        {
+            if (item.Kind != SelKinds.Face || item.Name.Length == 0) continue;
+            if (!names.Contains(item.Name)) names.Add(item.Name);
+        }
+        return names;
+    }
+
+    /// <summary>The graphics-area selection as a count, for panel labels.</summary>
+    internal int SelectedFaceCount() => SelectedFaceNames().Count;
+
     private void OnTreeSelectionChanged()
     {
         _treeHighlightMuted = _syncingTreeSelection;

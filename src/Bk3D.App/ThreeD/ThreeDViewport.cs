@@ -31,7 +31,7 @@ internal sealed class VPEvent
 
 internal sealed class ThreeDViewport : Control
 {
-    private enum GestureKind { None, Pending, Orbit, Pan, Zoom }
+    private enum GestureKind { None, Pending, Orbit, Pan, Zoom, Rubber }
 
     private sealed class PlaneVis
     {
@@ -99,6 +99,8 @@ internal sealed class ThreeDViewport : Control
     private GestureKind kind = GestureKind.None;
     private double gx, gy, gox, goy;
     private int gbutton;
+    /// <summary>The selection box being dragged (view coordinates), null when no box is live.</summary>
+    private (double X1, double Y1, double X2, double Y2)? rubber;
     private Vec3 pivot;
     private Point pointer = new(-1, -1);
     private bool pointerIn;
@@ -2310,6 +2312,9 @@ internal sealed class ThreeDViewport : Control
         var b = button == MouseButtons.Left ? 0 : button == MouseButtons.Middle ? 1 : button == MouseButtons.Right ? 2 : -1;
         if (b < 0) { kind = GestureKind.None; return; }
         var ev = MakeEvent(x, y, b, "pointerdown");
+        // A plain left press on empty space starts a selection box; a press on the model still
+        // orbits. A tool that wants clicks (measure, picks) keeps every drag for itself.
+        var freeAtDown = b == 0 && Clicked == null && !ShowingCache && PickItem(x, y) == null;
         if (b == 1 || b == 2)
         {
             if (b == 1 && ev.Ctrl)
@@ -2336,6 +2341,16 @@ internal sealed class ThreeDViewport : Control
                 kind = GestureKind.Pending;
                 gx = x; gy = y; gbutton = b; pendingEv = ev;
             }
+            return;
+        }
+        // A left drag that starts on empty space draws a selection box: what the box covers is
+        // selected, so Appearance can colour several faces at once. With Shift held the box can
+        // also be started on the model itself, when the part fills the whole view.
+        if (ev.Shift || freeAtDown)
+        {
+            kind = GestureKind.Rubber;
+            rubber = (x, y, x, y);
+            gx = x; gy = y; gbutton = 0; pendingEv = ev;
             return;
         }
         kind = GestureKind.Pending;
@@ -2370,6 +2385,12 @@ internal sealed class ThreeDViewport : Control
                 return;
             }
             UpdateHover(x, y);
+            return;
+        }
+        if (kind == GestureKind.Rubber)
+        {
+            rubber = rubber is { } rb ? (rb.X1, rb.Y1, x, y) : (gx, gy, x, y);
+            Invalidate();
             return;
         }
         if (kind == GestureKind.Pending)
@@ -2582,6 +2603,14 @@ internal sealed class ThreeDViewport : Control
             QueueHover(x, y);
             return;
         }
+        if (g == GestureKind.Rubber)
+        {
+            var box = rubber;
+            rubber = null;
+            Invalidate();
+            if (!cancelled && box is { } area) EndBoxSelection(area, additive: (ModifierKeys & Keys.Control) != 0, x, y);
+            return;
+        }
         if (ShowingCache) return;
         var ev = MakeEvent(x, y, button, cancelled ? "pointercancel" : "pointerup");
         if (cancelled) return;
@@ -2596,6 +2625,79 @@ internal sealed class ThreeDViewport : Control
             if (gbutton != 0) return;
             DefaultClick(PickItem(x, y), ev);
         }
+    }
+
+    /// <summary>Draws the selection box being dragged, in the selection colour of the theme.</summary>
+    private void PaintRubber(UiGraphics g)
+    {
+        if (rubber is not { } rb) return;
+        var x = (float)Math.Min(rb.X1, rb.X2);
+        var y = (float)Math.Min(rb.Y1, rb.Y2);
+        var w = (float)Math.Abs(rb.X2 - rb.X1);
+        var h = (float)Math.Abs(rb.Y2 - rb.Y1);
+        if (w < 1 || h < 1) return;
+        var color = ThreeDTheme.Color("--selection");
+        using (var fill = new SolidBrush(ThreeDTheme.Color("--selection", 30)))
+            g.FillRectangle(fill, x, y, w, h);
+        using var pen = new Pen(color, 1.2f) { DashStyle = DashStyle.Dash };
+        g.DrawRectangle(pen, x, y, w, h);
+    }
+
+    /// <summary>Selects every face the dragged box covers, so Appearance can colour them together;
+    /// a box smaller than a drag is a plain click, which clears the selection.</summary>
+    private void EndBoxSelection((double X1, double Y1, double X2, double Y2) box, bool additive, double x, double y)
+    {
+        var x1 = Math.Min(box.X1, box.X2);
+        var x2 = Math.Max(box.X1, box.X2);
+        var y1 = Math.Min(box.Y1, box.Y2);
+        var y2 = Math.Max(box.Y1, box.Y2);
+        if (x2 - x1 < DRAG_PX || y2 - y1 < DRAG_PX)
+        {
+            DefaultClick(PickItem(x, y), MakeEvent(x, y, 0, "pointerup"));
+            return;
+        }
+        var picked = FacesInRect(x1, y1, x2, y2);
+        if (picked.Count == 0)
+        {
+            if (!additive) session.Selection.Clear();
+            return;
+        }
+        if (additive)
+        {
+            foreach (var item in picked) session.Selection.Add(item);
+            return;
+        }
+        session.Selection.Set(picked);
+    }
+
+    /// <summary>Every face with at least one mesh vertex inside the view rectangle, hidden ones
+    /// included, so a box drawn around the whole part selects all of it.</summary>
+    private List<SelItem> FacesInRect(double x1, double y1, double x2, double y2)
+    {
+        var picked = new List<SelItem>();
+        var faces = session.Faces;
+        var mesh = session.Mesh;
+        if (faces.Count == 0 || mesh == null) return picked;
+        var vf = mesh.VertexFace;
+        var pos = mesh.Positions;
+        if (vf.Length == 0 || pos.Length < 3) return picked;
+        var cam = renderer.Camera;
+        var vp = cam.ViewProj();
+        var inside = new bool[faces.Count];
+        var count = Math.Min(vf.Length, pos.Length / 3);
+        for (var v = 0; v < count; v++)
+        {
+            var f = (int)vf[v];
+            if (f < 0 || f >= faces.Count || inside[f]) continue;
+            var o = v * 3;
+            var (px, py, _) = cam.Project(new Vec3(pos[o], pos[o + 1], pos[o + 2]), vp);
+            if (!double.IsFinite(px) || !double.IsFinite(py)) continue;
+            if (px < x1 || px > x2 || py < y1 || py > y2) continue;
+            inside[f] = true;
+        }
+        for (var i = 0; i < faces.Count; i++)
+            if (inside[i]) picked.Add(SelItem.Face(i, faces[i].Name));
+        return picked;
     }
 
     private void DefaultClick(SelItem? hit, VPEvent ev)
@@ -2874,7 +2976,7 @@ internal sealed class ThreeDViewport : Control
         var doc = session.Store.Doc;
         var hasAnnotations = doc.MeasureAnnotations is { Count: > 0 }
             || (doc.EnvelopeBox && session.Bbox != null);
-        if (PaintOverlay != null || hasPmi || hasAnnotations)
+        if (PaintOverlay != null || hasPmi || hasAnnotations || rubber != null)
         {
             var s = ChromeStyle.Scale(this);
             var state = e.Graphics.Save();
@@ -2886,6 +2988,7 @@ internal sealed class ThreeDViewport : Control
             var overlayH = (float)(cssH / s);
             if (hasPmi) PaintPmiLabels(e.Graphics, overlayW, overlayH);
             if (hasAnnotations) PaintMeasureAnnotations(e.Graphics, overlayW, overlayH);
+            if (rubber != null) PaintRubber(e.Graphics);
             PaintOverlay?.Invoke(e.Graphics, overlayW, overlayH);
             e.Graphics.Restore(state);
         }

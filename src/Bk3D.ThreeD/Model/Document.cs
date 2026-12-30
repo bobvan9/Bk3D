@@ -472,6 +472,7 @@ public static class Document
         copy.Color = doc.Color;
         copy.ColorOverride = doc.ColorOverride;
         copy.NodeColors = doc.NodeColors is null ? null : new Dictionary<string, string>(doc.NodeColors);
+        copy.FaceColors = doc.FaceColors is null ? null : new Dictionary<string, string>(doc.FaceColors);
         copy.Features = doc.Features;
         copy.MeasureAnnotations = doc.MeasureAnnotations?.Select(a => a.Clone()).ToList();
         copy.Datums = doc.Datums?.Select(d => d.Clone()).ToList();

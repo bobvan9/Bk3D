@@ -1,7 +1,8 @@
 // The per-face colours fed to Renderer.SetFaceColors. A face's colour, in increasing precedence:
 // the colours the imported file assigns to faces, the Appearance colour of the whole part
-// (ColorOverride), and the Appearance colours of assembly components or sub-assemblies stored in
-// NodeColors, where the deepest node wins. A face left with no colour keeps the renderer's model
+// (ColorOverride), the Appearance colours of assembly components or sub-assemblies stored in
+// NodeColors, where the deepest node wins, and finally the colours of faces coloured one by one
+// in the graphics area (FaceColors). A face left with no colour keeps the renderer's model
 // colour as its base.
 
 using System.Globalization;
@@ -63,6 +64,16 @@ public static class FaceColors
                         break;
                     }
                 }
+            }
+        }
+        if (doc.FaceColors is { Count: > 0 } faceColors)
+        {
+            for (var i = 0; i < faces.Count; i++)
+            {
+                var name = faces[i].Name;
+                if (string.IsNullOrEmpty(name)) continue;
+                if (faceColors.TryGetValue(name, out var hex) && TryHex(hex, out var r, out var g, out var b))
+                    Put(i, r, g, b);
             }
         }
         return rgba ?? Array.Empty<byte>();

@@ -31,6 +31,9 @@ internal sealed class AppearanceDialog : ThreeDFormDialog
 
     private readonly ThreeDWorkspace _app;
     private readonly AssemblyNode? _target;
+    /// <summary>Faces selected in the graphics area (a box selection or Ctrl+clicks); they are
+    /// coloured one by one and take precedence over the whole part and the tree component.</summary>
+    private readonly List<string> _faces;
     private RectangleF _labelRect, _hintRect, _gridRect, _customLabelRect, _customRect;
     private readonly RectangleF[] _swatchRects = new RectangleF[Swatches.Length];
     private float _cell, _hintH;
@@ -44,6 +47,7 @@ internal sealed class AppearanceDialog : ThreeDFormDialog
     {
         _app = app;
         _target = app.AppearanceTarget();
+        _faces = app.SelectedFaceNames();
     }
 
     private static Color Css(string? hex)
@@ -69,6 +73,11 @@ internal sealed class AppearanceDialog : ThreeDFormDialog
     private string? EffectiveHex()
     {
         var doc = _app.Store.Doc;
+        if (_faces.Count > 0)
+        {
+            foreach (var name in _faces)
+                if (doc.FaceColors != null && doc.FaceColors.TryGetValue(name, out var hex) && IsHex(hex)) return hex;
+        }
         if (_target is { } node)
         {
             for (var n = node; n != null; n = n.Parent)
@@ -79,8 +88,20 @@ internal sealed class AppearanceDialog : ThreeDFormDialog
 
     private string ScopeLabel()
     {
+        if (_faces.Count > 0)
+            return Loc.IsZh ? $"面颜色 · 已选 {_faces.Count} 个面" : $"Face colour · {_faces.Count} selected";
         var label = Loc.T("Part colour");
         return _target is { } node ? label + " · " + node.Name : label;
+    }
+
+    /// <summary>One line saying what the swatch will colour, so a face selection is never a surprise.</summary>
+    private string Hint()
+    {
+        if (_faces.Count > 0)
+            return Loc.IsZh
+                ? "只改选中的这些面；框外的零件颜色不变。"
+                : "Only the selected faces change; the rest of the part keeps its colour.";
+        return _target == null && _app.HasAssembly ? ScopeHint : "";
     }
 
     protected override void LayoutBody(UiGraphics g, float contentW)
@@ -107,8 +128,8 @@ internal sealed class AppearanceDialog : ThreeDFormDialog
         _customRect = new RectangleF(0, y, contentW, 32f);
         AddHit("custom", _customRect);
         y += 32f;
-        _hasHint = _target == null && _app.HasAssembly;
-        _hintH = _hasHint ? WrappedTextH(g, ScopeHint, 12, contentW) : 0;
+        _hasHint = Hint().Length > 0;
+        _hintH = _hasHint ? WrappedTextH(g, Hint(), 12, contentW) : 0;
         if (_hasHint)
         {
             y += 12f;
@@ -132,7 +153,7 @@ internal sealed class AppearanceDialog : ThreeDFormDialog
         }
         ChromeStyle.Text(g, "Custom colour", f12, ThreeDTheme.Color("--text-2"), ViewRect(_customLabelRect), StringAlignment.Near);
         ChromeStyle.Box(g, ViewRect(_customRect), 4, Css(cur ?? _app.Store.Doc.Color ?? DefaultHex), ThreeDTheme.Color("--border-strong"));
-        if (_hasHint) PaintWrapped(g, ScopeHint, 12, "--text-3", _hintRect);
+        if (_hasHint) PaintWrapped(g, Hint(), 12, "--text-3", _hintRect);
     }
 
     protected override void OnHit(string id)
@@ -155,8 +176,15 @@ internal sealed class AppearanceDialog : ThreeDFormDialog
         if (value != "reset") return true;
         var label = Loc.T("Appearance");
         var target = _target;
+        var faces = _faces;
         _app.Store.Change(label, d =>
         {
+            if (faces.Count > 0 && d.FaceColors != null)
+            {
+                foreach (var name in faces) d.FaceColors.Remove(name);
+                if (d.FaceColors.Count == 0) d.FaceColors = null;
+                return;
+            }
             if (target != null)
             {
                 for (var n = target; n != null; n = n.Parent)
@@ -176,7 +204,15 @@ internal sealed class AppearanceDialog : ThreeDFormDialog
     private void ChangeColor(string hex)
     {
         var label = Loc.T("Appearance");
-        if (_target is { } node)
+        if (_faces.Count > 0)
+        {
+            _app.Store.Change(label, d =>
+            {
+                d.FaceColors ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var name in _faces) d.FaceColors[name] = hex;
+            });
+        }
+        else if (_target is { } node)
         {
             _app.Store.Change(label, d =>
             {

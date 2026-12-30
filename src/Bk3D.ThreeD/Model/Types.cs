@@ -193,6 +193,9 @@ public class PartDocument
     /// <summary>Appearance colors of assembly components or sub-assemblies, keyed by assembly node id; the deepest match wins.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, string>? NodeColors { get; set; }
+    /// <summary>Appearance colors of the faces picked on their own in the graphics area, keyed by face name; they win over every other color.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? FaceColors { get; set; }
     public List<Feature> Features { get; set; } = new();
     /// <summary>Measurements pinned to the model geometry and shown in the graphics area.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
