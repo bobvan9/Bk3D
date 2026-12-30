@@ -811,20 +811,19 @@ internal sealed partial class ThreeDWorkspace : Control
         Invalidate();
         if (win.CoarseFirst)
         {
-            // The coarse body is on screen now; build the level that was asked for.
+            // The medium body is on screen, and at this view it is as fine as the screen can show:
+            // the finest level is built only once the camera gets closer than its chord tolerance,
+            // which CheckAdaptiveMesh below decides. That keeps the seconds of the finest mesh out
+            // of the open, where they were spent on a picture no closer than this one.
             win.CoarseFirst = false;
-            win.Stale = true;
-            _coarseWaitWin = win;
-            if (IsHandleCreated) _coarseWait.Start();
-            else if (ReferenceEquals(win, _active)) RebuildNow();
-            return;
         }
         CheckAdaptiveMesh();
     }
 
-    // An opened file is meshed at the coarsest level first, so a body is on screen
-    // while the level the user asked for is built behind it.
-    private double? AdaptiveQuality(PartWindow win) => win.CoarseFirst ? 0 : win.FineMesh ? ModelBuilder.MaxQuality : null;
+    // An opened file is meshed at the middle level first: it costs about a second and reads as a
+    // solid body, where the coarsest level saved half of that and read as facets. The finest level
+    // is built behind it once the view stops moving.
+    private double? AdaptiveQuality(PartWindow win) => win.CoarseFirst ? 1 : win.FineMesh ? ModelBuilder.MaxQuality : null;
 
     private void ResetMeshDetail(PartWindow win)
     {
