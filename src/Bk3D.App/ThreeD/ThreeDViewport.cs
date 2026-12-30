@@ -104,6 +104,10 @@ internal sealed class ThreeDViewport : Control
     private bool pointerIn;
     private long wheelT = -100000;
     private double wheelX = -1000, wheelY = -1000;
+    // Wheel notches are queued here and spent a slice per drawn frame instead of one jump per
+    // notch: a spin that arrives faster than the frames used to apply every notch in one message
+    // loop pass, which read as one big leap followed by a stall.
+    private double wheelPending;
     private double originPx;
     private AnnotationDrag? annotationDrag;
     private int hoverAnnotation = -1;
@@ -336,9 +340,12 @@ internal sealed class ThreeDViewport : Control
         // The pump ticks the camera and draws; this timer marks a running camera animation as
         // interactive for the gesture diagnostics and asks for the frames.
         if (renderer.Camera.Animating) BeginInteraction();
+        PumpWheelZoom();
         if (renderer.PumpActive) renderer.RequestRender();
         else renderer.Frame(NowMs());
-        if (!renderer.Camera.Animating && !renderer.Dirty && kind == GestureKind.None) loop.Enabled = false;
+        if (!renderer.Camera.Animating && !renderer.Dirty && kind == GestureKind.None
+            && Math.Abs(wheelPending) < 1e-4)
+            loop.Enabled = false;
     }
 
     public void ApplyTheme()
@@ -2606,13 +2613,37 @@ internal sealed class ThreeDViewport : Control
         wheelT = now;
         var dy = -(double)e.Delta;
         if (InvertZoom && (ModifierKeys & Keys.Control) == 0) dy = -dy;
-        var k = (ModifierKeys & Keys.Control) != 0 ? 0.01 : 0.0018;
-        renderer.Camera.ZoomAt(Math.Exp(Math.Max(-0.5, Math.Min(0.5, dy * k))), x, y);
+        var k = (ModifierKeys & Keys.Control) != 0 ? 0.01 : 0.0012;
+        // Anchored once per burst: the zoom then keeps pulling towards the point where the spin
+        // started, so a fast spin does not chase the cursor across the model.
+        if (Math.Abs(wheelPending) < 1e-6)
+        {
+            wheelX = x;
+            wheelY = y;
+        }
+        wheelPending = Math.Clamp(wheelPending + dy * k, -0.9, 0.9);
+        // The frames this still owes are drawn by Tick, which keeps running while it is non-zero.
+        if (!loop.Enabled) loop.Start();
         if (wProf)
         {
             var ms = (swAll!.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            WheelProfLine($"wheel delta={e.Delta} pick={pick:F2} handler={ms:F2}");
+            WheelProfLine($"wheel delta={e.Delta} pick={pick:F2} handler={ms:F2} queued={wheelPending:F4}");
         }
+    }
+
+    /// <summary>
+    /// Spends one frame's slice of the queued wheel zoom. A slice is capped so one notch becomes a
+    /// short ramp of three or four frames instead of a single 24 percent leap, and a burst of
+    /// notches is drained a slice at a time instead of all at once.
+    /// </summary>
+    private void PumpWheelZoom()
+    {
+        if (Math.Abs(wheelPending) < 1e-4) return;
+        var take = Math.Clamp(wheelPending, -0.09, 0.09);
+        wheelPending -= take;
+        renderer.Camera.ZoomAt(Math.Exp(take), wheelX, wheelY);
+        RestartSettle(SETTLE_WHEEL_MS);
+        if (!loop.Enabled) loop.Start();
     }
 
     private static readonly string? wheelProfPath = Environment.GetEnvironmentVariable("BK3D_PROF");

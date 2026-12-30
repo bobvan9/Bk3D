@@ -57,6 +57,10 @@ internal sealed partial class ThreeDWorkspace : Control
     private bool _rebuildBusy;
     private TaskCompletionSource<bool>? _rebuildIdle;
     private readonly System.Windows.Forms.Timer _coarseWait = new() { Interval = 16 };
+    // Adaptive meshing is decided once the camera has been still for a moment. Reacting to every
+    // camera change started a full rebuild in the middle of a wheel spin, which stalled the zoom
+    // for seconds and then applied the queued notches in one leap.
+    private readonly System.Windows.Forms.Timer _meshCheck = new() { Interval = 260 };
     private RectangleF _unitsRect, _rebuildRect;
 
     public ThreeDWorkspace(IThreeDHost host)
@@ -87,7 +91,7 @@ internal sealed partial class ThreeDWorkspace : Control
         _viewport.Clicked += (item, ev) => OnViewportClick(item, ev.Shift, ev.Ctrl);
         _viewport.ContextRequested += (item, screen, _) => OnViewportContextMenu(item, screen);
         _viewport.ContextChanged += OnSelectionChange;
-        _viewport.CameraMoved += CheckAdaptiveMesh;
+        _viewport.CameraMoved += RestartMeshCheck;
         _viewport.GotFocus += (_, _) => _ribbon?.ClearTabFocus();
 
         _start = new StartCardControl(this) { Visible = false };
@@ -115,8 +119,12 @@ internal sealed partial class ThreeDWorkspace : Control
             _coarseWaitWin = null;
             if (target != null && ReferenceEquals(target, _active)) RebuildNow();
         };
-        _toastTimer.Tick += (_, _) => TickToasts();
-        _rebuildClock.Tick += (_, _) => TickRebuildClock();
+        _meshCheck.Tick += (_, _) =>
+        {
+            _meshCheck.Stop();
+            CheckAdaptiveMesh();
+        };
+        _toastTimer.Tick += (_, _) => TickToasts();        _rebuildClock.Tick += (_, _) => TickRebuildClock();
         Resize += (_, _) => ArrangeChildren();
     }
 
@@ -908,6 +916,14 @@ internal sealed partial class ThreeDWorkspace : Control
     // mesh is built in the background and swapped in when it arrives; the coarse
     // mesh stays on screen meanwhile. The fine quality sticks until the document
     // or the quality setting changes, so zooming in and out rebuilds once.
+    /// <summary>The camera moved: look again for a finer mesh once it has been still for a moment.</summary>
+    private void RestartMeshCheck()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        _meshCheck.Stop();
+        _meshCheck.Start();
+    }
+
     private void CheckAdaptiveMesh()
     {
         var win = _active;
