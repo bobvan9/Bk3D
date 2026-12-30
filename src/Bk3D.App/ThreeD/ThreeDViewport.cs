@@ -191,6 +191,7 @@ internal sealed class ThreeDViewport : Control
             if (kind == GestureKind.None && !renderer.Camera.Animating)
             {
                 renderer.SetInteractive(false);
+                SetGestureQuality(false);
                 LogInteraction();
             }
         };
@@ -289,8 +290,23 @@ internal sealed class ThreeDViewport : Control
         // Once the user moves the camera, a later build result keeps their view instead of refitting.
         session.FitPending = false;
         renderer.SetInteractive(true);
+        SetGestureQuality(true);
         settle.Stop();
         settle.Start();
+    }
+
+    /// <summary>
+    /// Frames drawn while the camera moves render at one sample per pixel; the settled frame after
+    /// the gesture restores supersampling. A 2x frame spends four times the fill on the same view the
+    /// user is only dragging through, and that fill is what the gesture waits for.
+    /// </summary>
+    private void SetGestureQuality(bool moving)
+    {
+        if (loading) return; // a build already holds the view at 1x and restores it itself
+        var ss = moving ? 1 : 2;
+        if (renderer.SuperSample == ss) return;
+        renderer.SuperSample = ss;
+        Invalidate();
     }
 
     private void ScheduleSettle()
@@ -480,11 +496,15 @@ internal sealed class ThreeDViewport : Control
     public void SetLoading(bool loading)
     {
         if (IsDisposed) return;
+        this.loading = loading;
         var ss = loading ? 1 : 2;
         if (renderer.SuperSample == ss) return;
         renderer.SuperSample = ss;
         Invalidate();
     }
+
+    /// <summary>True while a build has the view at 1x, so a gesture does not fight it for the factor.</summary>
+    private bool loading;
 
     /// <summary>Section highlights, planes and origin.</summary>
     private void DrawReferenceGeometry(bool hoverOnly)
@@ -2291,7 +2311,11 @@ internal sealed class ThreeDViewport : Control
                 gy = y;
                 break;
         }
-        if (kind != GestureKind.Pending) renderer.SetInteractive(true);
+        if (kind != GestureKind.Pending)
+        {
+            renderer.SetInteractive(true);
+            SetGestureQuality(true);
+        }
     }
 
     protected override void OnMouseUp(MouseEventArgs e)

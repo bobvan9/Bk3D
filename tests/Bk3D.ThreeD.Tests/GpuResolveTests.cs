@@ -134,19 +134,27 @@ public class GpuResolveTests
         var lines = Frame(r);
         Assert.True(r.GpuComposited);
         Assert.True(Compare(plain, lines).over > 20);
+        // Clear of the cube and clear of the frame's edge, so the depth test has something to pass
+        // and the two frames differ only by which stage drew the marker.
         var point = new PointBatch
         {
-            Positions = new float[] { 0, 0, 0 }, Colors = new byte[] { 0, 255, 0, 255 },
+            Positions = new float[] { 1.2f, 1.2f, 1.2f }, Colors = new byte[] { 0, 255, 0, 255 },
             SizeStyle = new float[] { 12, 2 }, Depth = "always",
         };
         r.SetPoints("origin", point);
         var both = Frame(r);
         Assert.True(r.GpuComposited);
-        Assert.True(Compare(lines, both).over > 5);
+        Assert.True(Compare(lines, both).over > 5, $"over={Compare(lines, both).over} worst={Compare(lines, both).worst} at={Compare(lines, both).at}");
         point.Depth = "test";
         r.SetPoints("origin", point);
-        r.Draw();
-        Assert.False(r.GpuComposited);
+        var depthTested = Frame(r);
+        // The overlay passes draw a depth-tested batch with the same arithmetic the rasteriser uses,
+        // so it no longer sends the frame back; the picture keeps the marker.
+        Assert.True(r.GpuComposited, "a depth-tested point batch sent the frame back through the rasteriser");
+        Assert.True(Compare(plain, depthTested).over > 20, "the depth-tested batches drew nothing");
+        var marker = Compare(both, depthTested);
+        Assert.True(marker.over < both.Length * 0.01,
+            $"the depth-tested marker differs from the always-on-top one by more than rounding: over={marker.over} worst={marker.worst} at={marker.at}");
         r.Dispose();
     }
     [Fact]
@@ -170,23 +178,62 @@ public class GpuResolveTests
     [Theory]
     [InlineData("warp")]
     [InlineData("hardware")]
-    public void AFrameTheRasteriserMustFinishStillReadsBack(string tier)
+    public void ADashedBatchKeepsItsPatternOnTheDevice(string tier)
     {
-        // The overlay batches are the reason the depth comes back at all: they depth-test against the
-        // faces the device rasterised, so a frame that has one cannot be composited without them.
+        // The dash rule is a run of dashes along the segment's device-pixel length, which the pass can
+        // evaluate from the corner's along parameter, so a batch that carries one still composites.
         var r = Setup(BackendMode.Gpu, 2, Tier(tier));
         var plain = Frame(r);
         Assert.True(r.GpuComposited, "the batch-free frame was not composited, so this proves nothing");
-        r.SetLines("axis", new LineBatch
+        LineBatch Axis(double? dash) => new()
         {
             Positions = new float[] { -2, 0, 0, 2, 0, 0 },
-            Colors = new byte[] { 211, 58, 44, 255, 44, 155, 69, 255 },
-            Width = 2, Depth = "always", Order = 5,
-        });
-        r.Draw();
-        Assert.False(r.GpuComposited, "the batch was ignored and the frame was composited without it");
-        Assert.True(Compare(plain, r.Pixels.ToArray()).over > 20, "the line batch drew nothing over the faces");
-        Assert.Contains(r.DepthBuffer.ToArray(), v => v < 1f);
+            Colors = new byte[] { 211, 58, 44, 255 },
+            Width = 2, Depth = "test", Dash = dash, Order = 5,
+        };
+        r.SetLines("axis", Axis(3));
+        var dashed = Frame(r);
+        Assert.True(r.GpuComposited, "the dashed batch sent the frame back through the rasteriser");
+        Assert.True(Compare(plain, dashed).over > 20, "the dashed batch drew nothing over the faces");
+        r.SetLines("axis", Axis(null));
+        var solid = Frame(r);
+        Assert.True(r.GpuComposited);
+        // A solid line of the same colour covers the gaps a dashed one leaves, so the two must differ.
+        Assert.True(Compare(solid, dashed).over > 20, "the dash pattern was lost and the line drew solid");
+        r.Dispose();
+    }
+
+    [Theory]
+    [InlineData("warp")]
+    [InlineData("hardware")]
+    public void ATranslucentTriBatchBlendsOnTheDevice(string tier)
+    {
+        // The fill batches (PMI, section highlight, datum preview) are translucent triangles over the
+        // faces, mixed in linear light by StorePixel. The device pass reads the target back through a
+        // shader resource view and mixes the same way, so a frame carrying one stays composited.
+        var r = Setup(BackendMode.Gpu, 2, Tier(tier));
+        var plain = Frame(r);
+        Assert.True(r.GpuComposited, "the fill-free frame was not composited, so this proves nothing");
+        TriBatch Fill(string depth) => new()
+        {
+            Positions = new float[] { -3, -3, 2.5f, 3, -3, 2.5f, 3, 3, 2.5f, -3, -3, 2.5f, 3, 3, 2.5f, -3, 3, 2.5f },
+            Colors = Enumerable.Repeat(new byte[] { 60, 140, 230, 90 }, 6).SelectMany(c => c).ToArray(),
+            Depth = depth, Order = 1,
+        };
+        r.SetTris("fill", Fill("test"));
+        var filled = Frame(r);
+        Assert.True(r.GpuComposited, "the translucent tri batch sent the frame back through the rasteriser");
+        Assert.True(Compare(plain, filled).over > 200, "the fill drew nothing over the faces");
+        r.GpuReadbackForced = true;
+        var software = Frame(r);
+        r.GpuReadbackForced = false;
+        var (worst, over, n, at) = Compare(software, filled);
+        Assert.True(over < filled.Length * 0.01,
+            $"the device fill differs from the rasteriser's blend: over={over} of {n} worst={worst} at {at}");
+        r.SetTris("fill", Fill("always"));
+        var onTop = Frame(r);
+        Assert.True(r.GpuComposited, "the always-on-top fill sent the frame back through the rasteriser");
+        Assert.True(Compare(plain, onTop).over > 200, "the always-on-top fill drew nothing");
         r.Dispose();
     }
 

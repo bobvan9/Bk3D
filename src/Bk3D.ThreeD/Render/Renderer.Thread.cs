@@ -280,7 +280,7 @@ public sealed partial class Renderer
 
     /// <summary>Applies a size or scale change, then waits for the pump's frame at the new size, so a
     /// resize repaints what the host asked for instead of stretching the previous frame.</summary>
-    private void ApplySize()
+    private void ApplySize(bool waitForFrame = true)
     {
         lock (_gate)
         {
@@ -293,7 +293,7 @@ public sealed partial class Renderer
                 WakePump();
             }
         }
-        if (_pump is not null) QuietWait(_published, PumpResizeWaitMs);
+        if (waitForFrame && _pump is not null) QuietWait(_published, PumpResizeWaitMs);
     }
 
     // ---- frame camera ----

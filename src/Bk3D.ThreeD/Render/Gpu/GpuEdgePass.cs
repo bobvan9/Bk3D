@@ -56,10 +56,13 @@ internal unsafe struct GpuEdgeConst
     public Vector4 Pull;
     /// <summary>xyz: the eye the perspective pull moves towards; w: 1 when the camera is perspective.</summary>
     public Vector4 Eye;
+    /// <summary>x: the flat depth push towards the viewer DrawSegs applies to a line batch; y: the
+    /// dash length of that batch in device pixels, zero for a solid line.</summary>
+    public Vector4 Bias;
 
-    public const int Size = 176;
+    public const int Size = 192;
 
-    public static GpuEdgeConst From(Camera camera, int width, int height, double lineWidth, double pull, double[]? clip, bool followDepth = true)
+    public static GpuEdgeConst From(Camera camera, int width, int height, double lineWidth, double pull, double[]? clip, bool followDepth = true, double bias = 0, double dash = 0)
     {
         var c = new GpuEdgeConst();
         var m = camera.ViewProj();
@@ -74,6 +77,7 @@ internal unsafe struct GpuEdgeConst
         c.Pull = new Vector4((float)back.X, (float)back.Y, (float)back.Z, (float)pull);
         var eye = camera.Eye;
         c.Eye = new Vector4((float)eye.X, (float)eye.Y, (float)eye.Z, camera.Ortho ? 0f : 1f);
+        c.Bias = new Vector4((float)bias, (float)dash, 0, 0);
         return c;
     }
 
@@ -98,6 +102,7 @@ internal sealed unsafe class GpuEdgePass : IDisposable
             float4 uActive;      // x: active section plane count; y: segment count
             float4 uPull;        // xyz: unit ortho pull direction; w: pull distance for segments without their own
             float4 uEye;         // xyz: eye position for the perspective pull; w: 1 when perspective
+            float4 uBias;        // x: flat depth push towards the viewer for a line batch, y: its dash length in device pixels
         };
 
         StructuredBuffer<float4> uSegs : register(t0);   // two records per segment: A.xyz, B.xyz; A.w the pull distance, <0 for uPull.w
@@ -119,6 +124,7 @@ internal sealed unsafe class GpuEdgePass : IDisposable
         {
             float4 pos : SV_Position;
             float3 wp : WORLDPOS;
+            float dash : DASH;
             nointerpolation float4 col : COLOR;
         };
 
@@ -224,7 +230,7 @@ internal sealed unsafe class GpuEdgePass : IDisposable
             float4 cb = MulColumns(float4(pb.xyz + sb, 1.0), q0, q1, q2, q3);
             // DrawSegs skips a segment with an endpoint behind the camera; a collapsed triangle
             // covers nothing, which is the same result.
-            if (ca.w <= 1e-9 || cb.w <= 1e-9) { o.pos = float4(0, 0, 0, 1); o.wp = 0; o.col = float4(0, 0, 0, -1); return o; }
+            if (ca.w <= 1e-9 || cb.w <= 1e-9) { o.pos = float4(0, 0, 0, 1); o.wp = 0; o.dash = 0; o.col = float4(0, 0, 0, -1); return o; }
 
             float halfW = uScreen.x, halfH = uScreen.y, wDev = uScreen.z;
             float sax = ca.x / ca.w * halfW, say = ca.y / ca.w * halfH;
@@ -244,6 +250,8 @@ internal sealed unsafe class GpuEdgePass : IDisposable
             p.x += ox / halfW * p.w;
             p.y += oy / halfH * p.w;
             p.z += dzAlong * ext * 2.0 * p.w;
+            // DrawSegs pushes every corner of a line batch towards the viewer by the batch bias.
+            p.z -= uBias.x * p.w;
             if (uScreen.w > 0.5 && side != 0.0 && wDev > 0.0)
             {
                 float4 sl = uSlopes[seg];
@@ -256,6 +264,9 @@ internal sealed unsafe class GpuEdgePass : IDisposable
             // point the quad corner stands for interpolated the way the rasteriser's own barycentrics
             // do it, which is what a varying is.
             o.wp = lerp(pa.xyz, pb.xyz, along);
+            // DrawSegs' dash test reads the distance along the segment from its first end, in device
+            // pixels, which the corner's along parameter scales onto.
+            o.dash = along * l;
             o.col = uCols[seg];
             return o;
         }
@@ -275,6 +286,8 @@ internal sealed unsafe class GpuEdgePass : IDisposable
             // of STATE_HIDDEN means; an unselected edge in the shaded style has alpha 0 and still
             // writes depth, so it has to survive here to be blended over unchanged.
             if (i.col.a < 0.0) discard;
+            // DrawSegs' dash rule: the first `dash` device pixels of every twice-`dash` run draw.
+            if (uBias.y > 0.0 && fmod(i.dash, uBias.y * 2.0) > uBias.y) discard;
             // DrawSegs' clip test: the fragment's world point in front of the plane writes nothing.
             if (uActive.x > 0.5 && dot(i.wp, uClip.xyz) + uClip.w > 0.0) discard;
             if (uActive.x > 1.5 && dot(i.wp, uClip2.xyz) + uClip2.w > 0.0) discard;
@@ -289,6 +302,7 @@ internal sealed unsafe class GpuEdgePass : IDisposable
     private readonly ID3D11Buffer consts;
     private readonly ID3D11RasterizerState raster;
     private readonly ID3D11DepthStencilState depthState;
+    private readonly ID3D11DepthStencilState depthStateNoTest;
     private readonly ID3D11BlendState blend;
     private ID3D11Buffer? segBuf;
     private ID3D11ShaderResourceView? segView;
@@ -334,6 +348,15 @@ internal sealed unsafe class GpuEdgePass : IDisposable
             DepthFunc = ComparisonFunction.LessEqual,
             StencilEnable = false,
         });
+        // An always-on-top batch skips the test but still writes depth, which is what DrawSoftware
+        // does for those batches once it turns the depth test off.
+        depthStateNoTest = device.CreateDepthStencilState(new DepthStencilDescription
+        {
+            DepthEnable = false,
+            DepthWriteMask = DepthWriteMask.All,
+            DepthFunc = ComparisonFunction.Always,
+            StencilEnable = false,
+        });
         // Source alpha over destination, the same blend the rasteriser's ghost pass does on the
         // encoded bytes; the alpha channel keeps the target's byte, so the frame stays opaque.
         blend = device.CreateBlendState(
@@ -345,7 +368,7 @@ internal sealed unsafe class GpuEdgePass : IDisposable
     /// <paramref name="pulls"/> (null or short: the uniform <paramref name="constants"/> pull), over
     /// whatever the face pass left in the target. <paramref name="ghostDepth"/> runs the draw on the
     /// ghost pass' depth instead of the opaque one, which is what the ghosted edge overlay does.</summary>
-    public void Render(GpuDevice gpu, float[] positions, Vector4[] cols, int segCount, GpuEdgeConst constants, float[]? pulls = null, bool ghostDepth = false)
+    public void Render(GpuDevice gpu, float[] positions, Vector4[] cols, int segCount, GpuEdgeConst constants, float[]? pulls = null, bool ghostDepth = false, bool depthTest = true)
     {
         if (segCount == 0 || positions.Length < 6) return;
         var ctx = gpu.Context;
@@ -415,7 +438,7 @@ internal sealed unsafe class GpuEdgePass : IDisposable
         }
 
         ctx.OMSetRenderTargets(gpu.RenderTarget, ghostDepth ? gpu.GhostDepth : gpu.Depth);
-        ctx.OMSetDepthStencilState(depthState, 0);
+        ctx.OMSetDepthStencilState(depthTest ? depthState : depthStateNoTest, 0);
         ctx.OMSetBlendState(blend);
         ctx.RSSetState(raster);
         ctx.RSSetViewport(new Vortice.Mathematics.Viewport
@@ -458,6 +481,7 @@ internal sealed unsafe class GpuEdgePass : IDisposable
         cs.Dispose();
         raster.Dispose();
         depthState.Dispose();
+        depthStateNoTest.Dispose();
         blend.Dispose();
         segBuf = null; segView = null; colBuf = null; colView = null;
         slopeBuf = null; slopeView = null; slopeUav = null;

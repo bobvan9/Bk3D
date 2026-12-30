@@ -663,18 +663,6 @@ public sealed partial class Renderer
                 Downsample();
                 Fxaa();
             }
-            else if (_lines.Count != 0 || _points.Count != 0)
-            {
-                // Always-on-top annotations need only the resolved colour, never the model depth.
-                ResetGlState();
-                _blend = true;
-                _depthTest = _depthMask = false;
-                var target = new Target { W = _width, H = _height, Color = _outPixels };
-                var vp = _cam.ViewProj();
-                foreach (var b in Ordered(_lines, "always")) DrawLineBatch(target, b, vp, null);
-                foreach (var b in Ordered(_points, "always")) DrawPointBatch(target, b, vp, null);
-                ResetGlState();
-            }
         }
         finally
         {

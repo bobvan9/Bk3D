@@ -28,32 +28,36 @@ public sealed partial class Renderer
     /// is the contract the software overlay passes depend on.</summary>
     internal bool GpuReadbackForced;
 
+    /// <summary>BK3D_READBACK=1 keeps every frame on the readback path, which is the A/B the bench
+    /// needs to compare a composited overlay frame against the software one, and the escape hatch a
+    /// picture that looks wrong can be checked with.</summary>
+    private readonly bool _readbackEnv = Environment.GetEnvironmentVariable("BK3D_READBACK") == "1";
+
     /// <summary>Whether the last frame was finished by the device, so its raster arrays are stale.</summary>
     internal bool GpuComposited { get; private set; }
 
     /// <summary>
     /// Finishes a GPU frame without the rasteriser, and reports whether it did. Every clause that
     /// declines is one of the blocks in DrawSoftware that would have run after the faces: the section's
-    /// cap when the GPU did not draw one, the preview body or tool mesh, and the solid, line, point
-    /// and triangle batches. The edge overlay is not a clause of its own, because GpuEdgeOverlay
-    /// declines a frame exactly when DrawSoftware's edge conditions are empty too.
+    /// cap when the GPU did not draw one, the preview body or tool mesh, and the solid and triangle
+    /// batches. The edge overlay is not a clause of its own, because GpuEdgeOverlay declines a frame
+    /// exactly when DrawSoftware's edge conditions are empty too, and GpuOverlayBatches draws the line
+    /// and point batches the way DrawLineBatch and DrawPointBatch would.
     /// </summary>
     private bool TryGpuComposite()
     {
-        if (GpuReadbackForced || !_facesOnGpu) return false;
+        if (GpuReadbackForced || _readbackEnv || !_facesOnGpu) return false;
         if ((HasSection && !_capOnGpu) || _previewMesh != null) return false;
-        if (_solids.Count > 0 || _tris.Count > 0) return false;
-        // Always-on-top annotations are painted onto the resolved output afterwards, so they do not
-        // need the raster arrays; only a depth-tested batch, or a supersampled overlay whose target
-        // would be the raster size, sends the frame back through the software path.
-        if ((_lines.Count != 0 || _points.Count != 0) &&
-            (_ss != 1 || _lines.Values.Any(b => b.Depth != "always") ||
-             _points.Values.Any(b => b.Depth != "always"))) return false;
+        // The solid, line, point and triangle batches are overlays the passes replace; a frame that
+        // carries them no longer has to come back at raster size. GpuOverlayBatches draws them with
+        // the same arithmetic DrawSoftware's passes use, in the same order.
+        if (!OverlaysStayOnGpu()) return false;
         var gpu = _gpu!;
         var ss = _ss;
         // The device's filter is the 2x2 the shader was written out for. A factor past the one the
         // public setter can reach would average the wrong taps, so it stays with the rasteriser.
         if (ss > 2) return false;
+        if (_lines.Count != 0 || _points.Count != 0 || _tris.Count != 0) GpuOverlayBatches(ClipVec());
         if (ss == 1 && !WantsGpuFxaa())
         {
             // Nothing to filter and nothing to smooth: the raster target is the frame, so this is the

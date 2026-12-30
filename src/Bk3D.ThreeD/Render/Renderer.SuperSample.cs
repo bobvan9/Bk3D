@@ -25,7 +25,10 @@ public sealed partial class Renderer
             var v = Math.Clamp(value, 1, 2);
             if (v == _superSample) return;
             _superSample = v;
-            if (!_isWorker) ApplySize();
+            // A gesture flips this between frames, so it must not block the host's thread waiting
+            // for a frame at the new size: the frame the pump already has is shown stretched for
+            // one frame instead, which no gesture can see.
+            if (!_isWorker) ApplySize(waitForFrame: false);
         }
     }
 

@@ -295,8 +295,7 @@ public sealed partial class Renderer
             _gpuCap = new GpuCapPass(gpu);
             _gpuGradient = new GpuGradientPass(gpu);
             return true;
-        }
-        catch (Exception err)
+        }        catch (Exception err)
         {
             _gpuFailure = err.Message;
             Diagnostics.Report("3D GPU: device initialisation failed; software rasteriser is used", err);
@@ -355,6 +354,121 @@ public sealed partial class Renderer
 
     // ---- the device ----
 
+    /// <summary>Whether this frame's overlay batches can be reproduced by GpuOverlayBatches. Width,
+    /// bias, dash, the section clip and the depth test all have an argument on the overlay passes, and
+    /// the triangle batches blend in linear light on the device, so the only clause left is the tool
+    /// solids, which are drawn with a face polygon offset the passes do not carry.</summary>
+    private bool OverlaysStayOnGpu() => _solids.Count == 0;
+
+    private GpuEdgePass? _gpuLines;
+    private GpuPointPass? _gpuPoints;
+    private GpuTriPass? _gpuTris;
+    private Vector4[] _lineCols = Array.Empty<Vector4>();
+    private Vector4[] _ptCols = Array.Empty<Vector4>();
+    private Vector4[] _triCols = Array.Empty<Vector4>();
+
+    /// <summary>
+    /// Draws this frame's overlay batches with the device's overlay passes, into the supersampled
+    /// target the face and edge passes left, so a frame carrying annotations is resolved on the GPU
+    /// instead of read back at raster size. The order is DrawSoftware's exactly: the depth-tested line
+    /// and point batches, then the translucent triangles in both depth modes, then the always-on-top
+    /// lines and points. The rules are DrawLineBatch, DrawPointBatch and DrawTriBatch: a line batch
+    /// takes its own width, bias and dash with no pull, a point batch its own size and style with the
+    /// flat 1e-4 depth push, a triangle batch its vertex colours with no depth write.
+    /// </summary>
+    private void GpuOverlayBatches(double[]? clip)
+    {
+        var gpu = _gpu!;
+        if (_lines.Count != 0)
+            foreach (var b in Ordered(_lines, "test")) DrawLineBatchOnGpu(gpu, b, clip, true);
+        if (_points.Count != 0)
+            foreach (var b in Ordered(_points, "test")) DrawPointBatchOnGpu(gpu, b, clip, true);
+        if (_tris.Count != 0)
+        {
+            foreach (var b in Ordered(_tris, "test")) DrawTriBatchOnGpu(gpu, b, true);
+            foreach (var b in Ordered(_tris, "always")) DrawTriBatchOnGpu(gpu, b, false);
+        }
+        if (_lines.Count != 0)
+            foreach (var b in Ordered(_lines, "always")) DrawLineBatchOnGpu(gpu, b, clip, false);
+        if (_points.Count == 0) return;
+        foreach (var b in Ordered(_points, "always")) DrawPointBatchOnGpu(gpu, b, clip, false);
+    }
+
+    private void DrawTriBatchOnGpu(GpuDevice gpu, TriBatch b, bool depthTest)
+    {
+        var vertices = b.Positions.Length / 3;
+        if (vertices < 3) return;
+        _gpuTris ??= new GpuTriPass(gpu);
+        _gpuTris.Render(gpu, b.Positions, TriCols(b, vertices), vertices,
+            GpuTriConst.From(_cam, _width, _height), depthTest);
+    }
+
+    private Vector4[] TriCols(TriBatch b, int vertices)
+    {
+        if (_triCols.Length < vertices) _triCols = new Vector4[Math.Max(vertices, 64)];
+        var c = b.Colors;
+        for (var i = 0; i < vertices; i++)
+        {
+            var o = i * 4;
+            _triCols[i] = c != null && o + 3 < c.Length
+                ? new Vector4((float)Srgb.ToLinear(c[o]), (float)Srgb.ToLinear(c[o + 1]),
+                    (float)Srgb.ToLinear(c[o + 2]), c[o + 3] / 255f)
+                : new Vector4(0, 0, 0, 1);
+        }
+        return _triCols;
+    }
+
+    private void DrawLineBatchOnGpu(GpuDevice gpu, LineBatch b, double[]? clip, bool depthTest)
+    {
+        var segs = b.Positions.Length / 6;
+        if (segs == 0) return;
+        _gpuLines ??= new GpuEdgePass(gpu);
+        var k = GpuEdgeConst.From(_cam, _width, _height, b.Width * RasterDpr, 0,
+            b.Clip == false ? null : clip, false, b.Bias ?? 4e-5, (b.Dash ?? 0) * RasterDpr);
+        _gpuLines.Render(gpu, b.Positions, LineCols(b, segs), segs, k, depthTest: depthTest);
+    }
+
+    private void DrawPointBatchOnGpu(GpuDevice gpu, PointBatch b, double[]? clip, bool depthTest)
+    {
+        var count = b.Positions.Length / 3;
+        if (count == 0) return;
+        _gpuPoints ??= new GpuPointPass(gpu);
+        _gpuPoints.Render(gpu, b.Positions, b.SizeStyle, PointCols(b, count), count,
+            GpuPointConst.From(_cam, _width, _height, RasterDpr, 1e-4, clip), depthTest);
+    }
+
+    /// <summary>The per-segment colour Col resolves for a batch: the caller's bytes in linear light,
+    /// or the opaque black DrawSegs falls back to when the batch carries none.</summary>
+    private Vector4[] LineCols(LineBatch b, int segs)
+    {
+        if (_lineCols.Length < segs) _lineCols = new Vector4[Math.Max(segs, 64)];
+        var c = b.Colors;
+        for (var i = 0; i < segs; i++)
+        {
+            var o = i * 4;
+            _lineCols[i] = c != null && o + 3 < c.Length
+                ? new Vector4((float)Srgb.ToLinear(c[o]), (float)Srgb.ToLinear(c[o + 1]),
+                    (float)Srgb.ToLinear(c[o + 2]), c[o + 3] / 255f)
+                : new Vector4(0, 0, 0, 1);
+        }
+        return _lineCols;
+    }
+
+    private Vector4[] PointCols(PointBatch b, int count)
+    {
+        if (_ptCols.Length < count) _ptCols = new Vector4[Math.Max(count, 64)];
+        var c = b.Colors;
+        for (var i = 0; i < count; i++)
+        {
+            var o = i * 4;
+            _ptCols[i] = c != null && o + 3 < c.Length
+                ? new Vector4((float)Srgb.ToLinear(c[o]), (float)Srgb.ToLinear(c[o + 1]),
+                    (float)Srgb.ToLinear(c[o + 2]), c[o + 3] / 255f)
+                : new Vector4(0, 0, 0, 1);
+        }
+        return _ptCols;
+    }
+
     private void ReleaseGpu()
     {
         ReleaseGpuResolve();
@@ -362,11 +476,17 @@ public sealed partial class Renderer
         _gpuEdges?.Dispose();
         _gpuCap?.Dispose();
         _gpuGradient?.Dispose();
+        _gpuLines?.Dispose();
+        _gpuPoints?.Dispose();
+        _gpuTris?.Dispose();
         _gpu?.Dispose();
         _gpuPass = null;
         _gpuEdges = null;
         _gpuCap = null;
         _gpuGradient = null;
+        _gpuLines = null;
+        _gpuPoints = null;
+        _gpuTris = null;
         _gpu = null;
         _facesOnGpu = false;
         _edgesOnGpu = false;

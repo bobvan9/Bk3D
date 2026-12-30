@@ -40,6 +40,10 @@ internal sealed unsafe class GpuDevice : IDisposable
     private ID3D11DepthStencilView? dsv;
     private ID3D11DepthStencilView? ghostDsv;
     private ID3D11ShaderResourceView? targetSrv;
+    private ID3D11Texture2D? snapTex;
+    private ID3D11ShaderResourceView? snapSrv;
+    private int snapWidth;
+    private int snapHeight;
     private ID3D11Texture2D? resolveTex;
     private ID3D11RenderTargetView? resolveView;
     private ID3D11Texture2D? resolveStaging;
@@ -161,6 +165,10 @@ internal sealed unsafe class GpuDevice : IDisposable
         edgeDepthSrv?.Dispose();
         edgeDepthTex?.Dispose();
         targetSrv?.Dispose();
+        snapSrv?.Dispose();
+        snapTex?.Dispose();
+        snapWidth = 0;
+        snapHeight = 0;
         view = null;
         dsv = null;
         target = null;
@@ -298,6 +306,40 @@ internal sealed unsafe class GpuDevice : IDisposable
     }
 
     /// <summary>
+    /// Copies the colour target into a shader-readable texture and hands that back. The translucent
+    /// triangle pass blends in linear light the way <c>Renderer.StorePixel</c> does, which needs the
+    /// destination colour, and a target cannot be sampled while it is bound as one. One copy of the
+    /// frame per translucent batch, on the device, is a fraction of the readback it replaces.
+    /// </summary>
+    public ID3D11ShaderResourceView SnapshotTarget()
+    {
+        if (target is null) throw new InvalidOperationException("The target was released.");
+        if (snapTex is null || snapWidth != Width || snapHeight != Height)
+        {
+            snapSrv?.Dispose();
+            snapTex?.Dispose();
+            var desc = new Texture2DDescription
+            {
+                Width = (uint)Width,
+                Height = (uint)Height,
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Format.B8G8R8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Default,
+                BindFlags = BindFlags.ShaderResource,
+                CPUAccessFlags = CpuAccessFlags.None,
+            };
+            snapTex = device.CreateTexture2D(desc);
+            snapSrv = device.CreateShaderResourceView(snapTex, null!);
+            snapWidth = Width;
+            snapHeight = Height;
+        }
+        ctx.CopyResource(snapTex, target);
+        return snapSrv!;
+    }
+
+    /// <summary>
     /// Copies the depth buffer back as the normalised 0..1 values the software rasteriser keeps in
     /// its own depth array, which is what lets the CPU edge overlay depth-test against faces the GPU
     /// rasterised. A depth resource cannot be mapped, so this goes through a castable staging copy.
@@ -421,6 +463,8 @@ internal sealed unsafe class GpuDevice : IDisposable
         resolveView?.Dispose();
         resolveTex?.Dispose();
         resolveStaging?.Dispose();
+        snapSrv?.Dispose();
+        snapTex?.Dispose();
         point.Dispose();
         linear.Dispose();
         ctx.Dispose();
@@ -435,6 +479,10 @@ internal sealed unsafe class GpuDevice : IDisposable
         edgeDepthTex = null;
         target = null;
         targetSrv = null;
+        snapTex = null;
+        snapSrv = null;
+        snapWidth = 0;
+        snapHeight = 0;
         resolveView = null;
         resolveTex = null;
         resolveStaging = null;
