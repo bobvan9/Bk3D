@@ -1026,8 +1026,29 @@ public sealed partial class ModelBuilder
             ? Occ.ReadStepFile(sourcePath, progress, cancel, stagedProgress)
             : Occ.ReadStep(text!, progress, cancel, stagedProgress);
         shape = Occ.Repair(shape, cancel).Shape;
-        WriteBrepSidecar(sidecar, shape, cancel);
+        // The sidecar is for the next open, not this one: serialising it costs about half a second.
+        // It is written on a worker from a copy taken here, before anything meshes the shape - a
+        // triangulation written into it would both race the writer and triple the file.
+        if (!QueueBrepSidecar(sidecar, shape)) WriteBrepSidecar(sidecar, shape, cancel);
         return shape;
+    }
+
+    /// <summary>
+    /// Starts writing the sidecar off the open path, from a mesh-free copy of the shape. False when
+    /// the copy could not be made, which sends the caller back to writing it where it stands.
+    /// </summary>
+    private static bool QueueBrepSidecar(string? path, Sh shape)
+    {
+        if (path == null || File.Exists(path)) return true;
+        Sh copy;
+        try { copy = new OCC.Core.BRepBuilderAPI.BRepBuilderAPI_Copy(shape, true, false).Shape(); }
+        catch (Exception e) when (e is not OutOfMemoryException and not OperationCanceledException)
+        {
+            Diagnostics.Report("3D STEP→BREP sidecar copy failed", e);
+            return false;
+        }
+        _ = Task.Run(() => WriteBrepSidecar(path, copy, CancellationToken.None));
+        return true;
     }
 
     private const string BrepSidecarFolder = "StepBrep";
