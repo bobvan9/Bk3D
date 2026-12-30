@@ -30,6 +30,19 @@ internal abstract class DatumPanelBase : PropertyPanel
 
     protected void ClearMessage() => SetMessage("", "");
 
+    /// <summary>Hands the pick target to the next empty row once a row has been filled: after the
+    /// first line of a two-line plane, or the face of a face + point plane, the next pick is meant
+    /// for the other row, and asking the user to click that row in the pane first is pointless.</summary>
+    protected void AdvancePick()
+    {
+        foreach (var box in Boxes)
+        {
+            if (box == ActiveBox || box.Items.Count > 0) continue;
+            Activate(box);
+            return;
+        }
+    }
+
     protected string AddDatum(DatumEntity candidate, string labelKey)
     {
         string? id = null;
@@ -312,6 +325,9 @@ internal sealed class DatumPlanePanel : DatumPanelBase
     private double _aaAngle = 45;
     private SelBoxItem? _apAxis;
     private SelBoxItem? _apPoint;
+    /// <summary>Parallel offset of the face method: 0 keeps the datum plane exactly on the picked
+    /// face, any other value moves it along the face normal by that much.</summary>
+    private double _faceOffset;
 
     public DatumPlanePanel(ThreeDWorkspace app) : base(app)
     {
@@ -360,7 +376,14 @@ internal sealed class DatumPlanePanel : DatumPanelBase
                     UpdatePreview();
                 }, single: true, placeholder: "Select a plane or planar face", icon: "datumPlane");
                 if (_faceItem != null) box.SetItems(new List<SelBoxItem> { _faceItem });
-                nodes.Add(PanelKit.Sec(Loc.T("Selections"), new PmNode?[] { box.Node }));
+                var offsetNode = new PmNumberNode("Offset", null, _faceOffset, "length", app.UnitCtx(), null, null, v =>
+                {
+                    _faceOffset = v;
+                    ClearMessage();
+                    UpdatePreview();
+                })
+                { Grow = true };
+                nodes.Add(PanelKit.Sec(Loc.T("Selections"), new PmNode?[] { box.Node, offsetNode }));
                 break;
             }
             case ModeThreePoints:
@@ -384,14 +407,16 @@ internal sealed class DatumPlanePanel : DatumPanelBase
                     _ppPoint = items.Count > 0 ? items[^1] : null;
                     ClearMessage();
                     UpdatePreview();
-                }, single: true, placeholder: "Select a point on the model", icon: "datumPoint");
+                    AdvancePick();
+                }, single: true, placeholder: "Select a point on the model", icon: "datumPoint", key: "pp-point");
                 if (_ppPoint != null) pointBox.SetItems(new List<SelBoxItem> { _ppPoint });
                 var planeBox = new SelectionBox(this, "Plane", planeFilter, ConvertRefPlane, items =>
                 {
                     _ppPlane = items.Count > 0 ? items[^1] : null;
                     ClearMessage();
                     UpdatePreview();
-                }, single: true, placeholder: "Select a plane or planar face", icon: "datumPlane");
+                    AdvancePick();
+                }, single: true, placeholder: "Select a plane or planar face", icon: "datumPlane", key: "pp-plane");
                 if (_ppPlane != null) planeBox.SetItems(new List<SelBoxItem> { _ppPlane });
                 nodes.Add(PanelKit.Sec(Loc.T("Selections"), new PmNode?[] { planeBox.Node, pointBox.Node }));
                 break;
@@ -403,14 +428,16 @@ internal sealed class DatumPlanePanel : DatumPanelBase
                     _flPlane = items.Count > 0 ? items[^1] : null;
                     ClearMessage();
                     UpdatePreview();
-                }, single: true, placeholder: "Select a plane or planar face", icon: "datumPlane");
+                    AdvancePick();
+                }, single: true, placeholder: "Select a plane or planar face", icon: "datumPlane", key: "fl-plane");
                 if (_flPlane != null) planeBox.SetItems(new List<SelBoxItem> { _flPlane });
                 var lineBox = new SelectionBox(this, "Line", lineFilter, ConvertLine, items =>
                 {
                     _flLine = items.Count > 0 ? items[^1] : null;
                     ClearMessage();
                     UpdatePreview();
-                }, single: true, placeholder: "Select a straight edge or datum axis", icon: "datumAxis");
+                    AdvancePick();
+                }, single: true, placeholder: "Select a straight edge or datum axis", icon: "datumAxis", key: "fl-line");
                 if (_flLine != null) lineBox.SetItems(new List<SelBoxItem> { _flLine });
                 nodes.Add(PanelKit.Sec(Loc.T("Selections"), new PmNode?[] { planeBox.Node, lineBox.Node }));
                 break;
@@ -422,14 +449,16 @@ internal sealed class DatumPlanePanel : DatumPanelBase
                     _tlLineA = items.Count > 0 ? items[^1] : null;
                     ClearMessage();
                     UpdatePreview();
-                }, single: true, placeholder: "Select a straight edge or datum axis", icon: "datumAxis");
+                    AdvancePick();
+                }, single: true, placeholder: "Select a straight edge or datum axis", icon: "datumAxis", key: "tl-line-a");
                 if (_tlLineA != null) lineA.SetItems(new List<SelBoxItem> { _tlLineA });
                 var lineB = new SelectionBox(this, "Line", lineFilter, ConvertLine, items =>
                 {
                     _tlLineB = items.Count > 0 ? items[^1] : null;
                     ClearMessage();
                     UpdatePreview();
-                }, single: true, placeholder: "Select a straight edge or datum axis", icon: "datumAxis");
+                    AdvancePick();
+                }, single: true, placeholder: "Select a straight edge or datum axis", icon: "datumAxis", key: "tl-line-b");
                 if (_tlLineB != null) lineB.SetItems(new List<SelBoxItem> { _tlLineB });
                 nodes.Add(PanelKit.Sec(Loc.T("Selections"), new PmNode?[] { lineA.Node, lineB.Node }));
                 break;
@@ -441,14 +470,16 @@ internal sealed class DatumPlanePanel : DatumPanelBase
                     _aaAxis = items.Count > 0 ? items[^1] : null;
                     ClearMessage();
                     UpdatePreview();
-                }, single: true, placeholder: "Select a cylindrical face, circular edge or datum axis", icon: "datumAxis");
+                    AdvancePick();
+                }, single: true, placeholder: "Select a cylindrical face, circular edge or datum axis", icon: "datumAxis", key: "aa-axis");
                 if (_aaAxis != null) axisBox.SetItems(new List<SelBoxItem> { _aaAxis });
                 var planeBox = new SelectionBox(this, "Plane", planeFilter, ConvertRefPlane, items =>
                 {
                     _aaPlane = items.Count > 0 ? items[^1] : null;
                     ClearMessage();
                     UpdatePreview();
-                }, single: true, placeholder: "Select a plane or planar face", icon: "datumPlane");
+                    AdvancePick();
+                }, single: true, placeholder: "Select a plane or planar face", icon: "datumPlane", key: "aa-plane");
                 if (_aaPlane != null) planeBox.SetItems(new List<SelBoxItem> { _aaPlane });
                 var angleNode = new PmNumberNode(Loc.T("Angle"), null, _aaAngle, "angle", app.UnitCtx(), null, null, v =>
                 {
@@ -467,14 +498,16 @@ internal sealed class DatumPlanePanel : DatumPanelBase
                     _apAxis = items.Count > 0 ? items[^1] : null;
                     ClearMessage();
                     UpdatePreview();
-                }, single: true, placeholder: "Select a cylindrical face, circular edge or datum axis", icon: "datumAxis");
+                    AdvancePick();
+                }, single: true, placeholder: "Select a cylindrical face, circular edge or datum axis", icon: "datumAxis", key: "ap-axis");
                 if (_apAxis != null) axisBox.SetItems(new List<SelBoxItem> { _apAxis });
                 var pointBox = new SelectionBox(this, "Point", pointFilter, ConvertPoint, items =>
                 {
                     _apPoint = items.Count > 0 ? items[^1] : null;
                     ClearMessage();
                     UpdatePreview();
-                }, single: true, placeholder: "Select a point on the model", icon: "datumPoint");
+                    AdvancePick();
+                }, single: true, placeholder: "Select a point on the model", icon: "datumPoint", key: "ap-point");
                 if (_apPoint != null) pointBox.SetItems(new List<SelBoxItem> { _apPoint });
                 nodes.Add(PanelKit.Sec(Loc.T("Selections"), new PmNode?[] { axisBox.Node, pointBox.Node }));
                 break;
@@ -486,7 +519,7 @@ internal sealed class DatumPlanePanel : DatumPanelBase
 
     private string ModeDescription() => _mode switch
     {
-        ModeFace => Loc.T("Pick a plane or planar face. The datum plane is that face, with no further pick."),
+        ModeFace => Loc.T("Pick a plane or planar face. The datum plane is that face, with no further pick; an offset moves it parallel to that face."),
         ModeThreePoints => Loc.T("Pick three non-collinear points on the model. The plane passes through all three points."),
         ModePointParallel => Loc.T("Pick a plane or planar face, then a point. The new plane is parallel to that face and passes through the point."),
         ModeFaceLine => Loc.T("Pick a plane or planar face, then a straight edge or datum axis. The new plane contains that line and is perpendicular to the face."),
@@ -515,7 +548,13 @@ internal sealed class DatumPlanePanel : DatumPanelBase
                     error = Loc.T("The plane could not be created from these selections.");
                     return null;
                 }
-                return new DatumEntity { Kind = DatumKind.Plane, Origin = frame.O, Direction = normal, XDirection = frame.X };
+                return new DatumEntity
+                {
+                    Kind = DatumKind.Plane,
+                    Origin = frame.O + normal * _faceOffset,
+                    Direction = normal,
+                    XDirection = frame.X,
+                };
             }
             case ModeThreePoints:
             {

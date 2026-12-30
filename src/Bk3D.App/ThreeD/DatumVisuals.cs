@@ -154,16 +154,8 @@ internal static class DatumVisuals
                             Vec.ToWorld(frame, new Vec2(half, half)),
                             Vec.ToWorld(frame, new Vec2(-half, half)),
                         };
-                        var alpha = (byte)(preview ? 34 : emphasized ? 46 : 24);
-                        foreach (var i in new[] { 0, 1, 2, 0, 2, 3 })
-                        {
-                            var p = corners[i];
-                            triPos.Add((float)p.X); triPos.Add((float)p.Y); triPos.Add((float)p.Z);
-                            triCol.Add((byte)Math.Round(color[0] * 255));
-                            triCol.Add((byte)Math.Round(color[1] * 255));
-                            triCol.Add((byte)Math.Round(color[2] * 255));
-                            triCol.Add(alpha);
-                        }
+                        // Outline only: a translucent quad over the whole part reads as a film laid on
+                        // the model and hides the very faces the datum is being placed on.
                         for (var i = 0; i < 4; i++)
                             AddLine(planeLinePos, planeLineCol, corners[i], corners[(i + 1) % 4], color, 255);
                         break;

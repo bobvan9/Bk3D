@@ -129,7 +129,10 @@ public static class DatumGeometry
         var n = Vec.Normalize(d.Direction ?? new Vec3(0, 0, 1));
         if (Vec.Len(n) < 0.5) n = new Vec3(0, 0, 1);
         var o = d.Origin;
-        if (around is Vec3 c) o -= n * Vec.Dot(c - o, n);
+        // Slide the frame origin inside the datum's own plane, towards the given point. Moving it the
+        // other way (o -= n * dot(c - o, n)) would put the origin on the plane through c instead, i.e.
+        // shift the whole datum plane along its normal until it reaches the middle of the part.
+        if (around is Vec3 c) o = c - n * Vec.Dot(c - o, n);
         var x = Vec3.Zero;
         if (d.XDirection is Vec3 xd) x = xd - n * Vec.Dot(xd, n);
         if (Vec.Len(x) < 0.05) x = Planes.FaceFrameAxis(n);
