@@ -120,8 +120,10 @@ internal sealed partial class ThreeDWorkspace : Control
         Resize += (_, _) => ArrangeChildren();
     }
 
-    /// <summary>First entry into parametric mode: desktop seams, settings, commands and the start screen.</summary>
-    internal void Activate()
+    /// <summary>First entry into parametric mode: desktop seams, settings, commands and the start screen.
+    /// A window that was started with a file passes <paramref name="newDocument"/> false, because the
+    /// file replaces that empty part before it can be used and building it costs a quarter second.</summary>
+    internal void Activate(bool newDocument = true)
     {
         if (_activated) { SyncChrome(); return; }
         ThreeDDesktop.Install();
@@ -134,7 +136,7 @@ internal sealed partial class ThreeDWorkspace : Control
         ApplySettingsToViewport();
         _viewport.ApplyTheme();
         ApplyTextBoxColors();
-        NewDocument("Part1");
+        if (newDocument) NewDocument("Part1");
         _start.ShowCard();
         if (_ribbon != null) _ribbon.Visible = true;
         SyncChrome();
@@ -959,6 +961,9 @@ internal sealed partial class ThreeDWorkspace : Control
         var vh = Math.Max(10, h - statusPx - top);
         _viewport.SetBounds(vx, top, vw, vh);
         _start.SetBounds(vx, top, vw, vh);
+        // Before activation nothing is showing but the bare window, and laying out the ribbon, the
+        // property pane and the tree is the expensive half of a startup that has not happened yet.
+        if (!_activated) return;
         LayoutPm();
         LayoutTree();
     }

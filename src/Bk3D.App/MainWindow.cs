@@ -33,6 +33,10 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
     private ThemeMode _themePref;
     private string? _startupPath;
     private bool _closeConfirmed;
+    // Fires once, after the bare window has been composed: a posted callback runs before the pending
+    // paint, and the point of this one is that the window is visible before the expensive work starts.
+    private readonly System.Windows.Forms.Timer _bootTimer = new() { Interval = 60 };
+    private bool _startupFinished;
 
     internal int WindowColorIndex { get; set; }
 
@@ -53,23 +57,35 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
         AutoScaleMode = AutoScaleMode.Dpi;
 
         _threeD = new ThreeDWorkspace(this) { Visible = false };
+        var workspaceMs = Program.StartupMs;
         _title = new TitleBarControl(this);
+        var titleMs = Program.StartupMs;
         Controls.Add(_threeD);
         Controls.Add(_title);
+
+        // The chrome's layout and the workspace's activation cost about a second together. The window
+        // can be on screen before either of them runs, so the user sees Bk3D starting rather than
+        // nothing at all: Load paints the bare window, and this timer (which fires after that paint,
+        // unlike a posted callback) does the rest and then opens the file it was asked to open.
+        _bootTimer.Tick += (_, _) =>
+        {
+            _bootTimer.Stop();
+            FinishStartup();
+        };
 
         ThemeManager.Changed += ApplyTheme;
         Resize += (_, _) => ArrangeChrome();
         DpiChanged += (_, _) => ArrangeChrome();
         Load += (_, _) =>
         {
-            ArrangeChrome();
+            ArrangeShell();
             ApplyTheme();
-            ActivateWorkspace();
-            if (_startupPath is { Length: > 0 } path)
-            {
-                _startupPath = null;
-                _ = _threeD.OpenFileAsync(path);
-            }
+            // Ask for the bare window now; the boot timer waits out the composition that follows, so
+            // this frame is on screen before the chrome and the model are built.
+            Invalidate();
+            AppLog.Info($"startup: window={workspaceMs} ms (workspace), title={titleMs - workspaceMs} ms, " +
+                $"shell={Program.StartupMs} ms");
+            _bootTimer.Start();
         };
         Shown += (_, _) =>
         {
@@ -130,7 +146,11 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
         Bounds = new Rectangle(x, y, size.Width, size.Height);
     }
 
-    public void ActivateWorkspace()
+    public void ActivateWorkspace() => ActivateWorkspace(newDocument: true);
+
+    /// <summary>Brings the 3D workspace up. <paramref name="newDocument"/> false skips the empty part a
+    /// window started with a file would only throw away.</summary>
+    private void ActivateWorkspace(bool newDocument)
     {
         if (_threeD.Ready)
         {
@@ -140,7 +160,7 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
         }
         ArrangeChrome();
         _threeD.Visible = true;
-        _threeD.Activate();
+        _threeD.Activate(newDocument);
         _threeD.FocusViewport();
         _title.RefreshThreeD();
         _title.Invalidate();
@@ -247,6 +267,41 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
         _title.Invalidate();
         _threeD.OnAppThemeChanged();
         _title.RefreshThreeD();
+    }
+
+    /// <summary>Everything after the bare window: the chrome's layout, the workspace's activation and
+    /// the file it was started with. Runs from the boot timer, so the window is already painted.</summary>
+    private void FinishStartup()
+    {
+        if (IsDisposed || _startupFinished) return;
+        _startupFinished = true;
+        var mark = Program.StartupMs;
+        var path = _startupPath;
+        _startupPath = null;
+        // The default empty part is dropped when a file is about to replace it: building it costs a
+        // quarter of a second and it is emptied again before anyone can use it.
+        ActivateWorkspace(newDocument: path is not { Length: > 0 });
+        AppLog.Info($"startup: chrome_and_workspace={Program.StartupMs - mark} ms, " +
+            $"visible={Program.StartupMs} ms");
+        // The window was shown before its chrome existed, and a window shown that long ago can lose
+        // the foreground it started with: claim it back now that there is something to look at.
+        if (Visible) RestoreWindow();
+        if (path is { Length: > 0 }) _ = _threeD.OpenFileAsync(path);
+    }
+
+    /// <summary>Bounds only: the workspace lays its own children out on activation, so before that
+    /// this is all a first paint needs.</summary>
+    private void ArrangeShell()
+    {
+        var s = ChromeStyle.Scale(this);
+        var w = ClientSize.Width;
+        var h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+        var titleH = (int)Math.Ceiling(40 * s);
+        _title.Visible = true;
+        _title.SetBounds(0, 0, w, titleH);
+        _threeD.SetBounds(0, titleH, w, Math.Max(10, h - titleH));
+        _threeD.BringToFront();
     }
 
     private void ArrangeChrome()
@@ -378,6 +433,9 @@ internal sealed class MainWindow : Form, IThreeDHost, ITitleHost
 
     List<TitleQuick> ITitleHost.TitleQuick(float width)
     {
+        // Before the workspace is activated its command registry is empty, and the title bar is the
+        // one thing painted first: it draws its menus without the quick buttons until then.
+        if (!_threeD.Ready) return new List<TitleQuick>();
         var cmds = _threeD.Commands;
         var items = new List<TitleQuick>();
         void Add(string id)

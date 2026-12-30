@@ -11,9 +11,17 @@ namespace Bk3D.App;
 
 static class Program
 {
+    // Process start, so every startup stage can be reported in one line: a window that takes
+    // seconds to appear is the one thing a user sees before any model does.
+    internal static readonly long StartTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+
+    internal static long StartupMs =>
+        (long)System.Diagnostics.Stopwatch.GetElapsedTime(StartTicks).TotalMilliseconds;
+
     [STAThread]
     static int Main(string[] args)
     {
+        _ = StartTicks;
         AppLog.Install();
         if (TryUpdateNotice(args, out var noticeVersion))
             return UpdateNoticeHost.Run(noticeVersion);

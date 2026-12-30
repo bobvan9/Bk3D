@@ -123,6 +123,7 @@ internal sealed class AppWindows : IDisposable
         _trayOnly = false;
         AppLog.Info(path is { Length: > 0 } p ? $"Open window: {p}" : "Open window");
         var form = new MainWindow(path) { WindowColorIndex = NextWindowColorIndex() };
+        var createdMs = Program.StartupMs;
         if (_lastActive is { Visible: true } anchor)
         {
             var step = anchor.LogicalToDeviceUnits(30);
@@ -137,6 +138,8 @@ internal sealed class AppWindows : IDisposable
         _forms.Add(form);
         _lastActive = form;
         form.Show();
+        AppLog.Info($"startup: create={createdMs} ms, show={Program.StartupMs - createdMs} ms, " +
+            $"window_ready={Program.StartupMs} ms");
         RefreshWindowColors();
         return form;
     }
