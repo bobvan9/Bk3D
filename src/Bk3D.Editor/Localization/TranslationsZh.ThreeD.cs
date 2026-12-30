@@ -369,6 +369,12 @@ public static partial class TranslationsZh
         m["Select a circular edge or a round face"] = "选择圆边或圆柱面/球面";
         m["Select a line edge or a planar face"] = "选择直边或平面";
         m["Select a second line edge or planar face"] = "选择第二条直边或平面";
+        m["Select a point, an edge or a planar face"] = "选择一个点、一条边或一个平面";
+        m["Select a second point, an edge or a planar face"] = "再选一个点、一条边或一个平面";
+        m["Select a point, another edge or a planar face"] = "再选一个点、另一条边或一个平面";
+        m["Select a point, an edge or another planar face"] = "再选一个点、一条边或另一个平面";
+        m["Pick a point, an edge or a planar face; the second pick sets the measurement: point to point, point to line, point to face, line to line, line to face or face to face."] = "任选一个点、一条边或一个平面，第二次选择决定测量方式：点到点、点到线、点到面、线到线、线到面或面到面。";
+        m["Measure two picks of any kind: point to point, point to line, point to face, line to line, line to face or face to face."] = "测量任意两次选择之间的距离：点到点、点到线、点到面、线到线、线到面或面到面，由所选实体自动决定。";
         m["Edge length"] = "边长";
         m["Face area"] = "面积";
         m["Normal distance"] = "法向距离";

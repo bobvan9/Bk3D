@@ -348,17 +348,23 @@ internal sealed partial class ThreeDWorkspace
             Cmd(id, MeasureToolInfo.Title(tool), () => OpenPanel(new MeasureToolPanel(this, tool)), MeasureToolInfo.Icon(tool), null,
                 desc, keywords, enabled: () => _session.Bbox != null && In3d());
         MeasureToolCmd("measurePointToPoint", MeasureTool.PointToPoint,
-            "Measure the distance between two vertices.", "measure distance point point vertex vertices");
+            "Measure two picks of any kind: point to point, point to line, point to face, line to line, line to face or face to face.",
+            "measure distance point point vertex vertices adaptive");
         MeasureToolCmd("measurePointToLine", MeasureTool.PointToLine,
-            "Measure the distance from a vertex to an edge.", "measure distance point line vertex edge");
+            "Measure two picks of any kind: point to point, point to line, point to face, line to line, line to face or face to face.",
+            "measure distance point line vertex edge adaptive");
         MeasureToolCmd("measurePointToFace", MeasureTool.PointToFace,
-            "Measure the normal distance from a vertex to a planar face.", "measure distance point face vertex planar");
+            "Measure two picks of any kind: point to point, point to line, point to face, line to line, line to face or face to face.",
+            "measure distance point face vertex planar adaptive");
         MeasureToolCmd("measureLineToLine", MeasureTool.LineToLine,
-            "Measure the distance and angle between two edges.", "measure distance angle line edge");
+            "Measure two picks of any kind: point to point, point to line, point to face, line to line, line to face or face to face.",
+            "measure distance angle line edge adaptive");
         MeasureToolCmd("measureLineToFace", MeasureTool.LineToFace,
-            "Measure the normal distance and angle between an edge and a planar face.", "measure distance angle line edge face planar");
+            "Measure two picks of any kind: point to point, point to line, point to face, line to line, line to face or face to face.",
+            "measure distance angle line edge face planar adaptive");
         MeasureToolCmd("measureFaceToFace", MeasureTool.FaceToFace,
-            "Measure the distance and angle between two planar faces.", "measure distance angle face planar");
+            "Measure two picks of any kind: point to point, point to line, point to face, line to line, line to face or face to face.",
+            "measure distance angle face planar adaptive");
         MeasureToolCmd("measureRadius", MeasureTool.Radius,
             "Measure the radius of a circular edge, cylinder or sphere.", "radius circle arc cylinder sphere round");
         MeasureToolCmd("measureDiameter", MeasureTool.Diameter,

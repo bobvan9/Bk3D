@@ -56,12 +56,9 @@ internal static class MeasureToolInfo
 
     public static string Hint(MeasureTool tool) => tool switch
     {
-        MeasureTool.PointToPoint => "Distance between two vertices.",
-        MeasureTool.PointToLine => "Shortest distance from a vertex to an edge.",
-        MeasureTool.PointToFace => "Distance from a vertex to a planar face along its normal.",
-        MeasureTool.LineToLine => "Shortest distance and angle between two edges.",
-        MeasureTool.LineToFace => "Normal distance and angle between a line edge and a planar face.",
-        MeasureTool.FaceToFace => "Shortest distance and angle between two planar faces.",
+        MeasureTool.PointToPoint or MeasureTool.PointToLine or MeasureTool.PointToFace
+            or MeasureTool.LineToLine or MeasureTool.LineToFace or MeasureTool.FaceToFace =>
+            "Pick a point, an edge or a planar face; the second pick sets the measurement: point to point, point to line, point to face, line to line, line to face or face to face.",
         MeasureTool.Radius => "Radius of a circular edge or a cylindrical or spherical face.",
         MeasureTool.Diameter => "Diameter of a circular edge or a cylindrical or spherical face.",
         MeasureTool.Angle => "Angle between two line edges, two planar faces, or a line edge and a planar face.",
@@ -70,16 +67,44 @@ internal static class MeasureToolInfo
 
     public static PickFilter Filter(MeasureTool tool) => tool switch
     {
-        MeasureTool.PointToPoint => new PickFilter { Vertex = true },
-        MeasureTool.PointToLine => new PickFilter { Vertex = true, Edge = true, DatumAxis = true },
-        MeasureTool.PointToFace => new PickFilter { Vertex = true, PlanarOnly = true, DatumPlane = true },
-        MeasureTool.LineToLine => new PickFilter { Edge = true, DatumAxis = true },
-        MeasureTool.LineToFace => new PickFilter { Edge = true, PlanarOnly = true, LinearOnly = true, DatumAxis = true, DatumPlane = true },
-        MeasureTool.FaceToFace => new PickFilter { PlanarOnly = true, DatumPlane = true },
+        MeasureTool.PointToPoint or MeasureTool.PointToLine or MeasureTool.PointToFace
+            or MeasureTool.LineToLine or MeasureTool.LineToFace or MeasureTool.FaceToFace => PairFilter(),
         MeasureTool.Radius or MeasureTool.Diameter => new PickFilter { Face = true, Edge = true, RadiusOnly = true },
         MeasureTool.Angle => new PickFilter { Edge = true, PlanarOnly = true, LinearOnly = true, DatumAxis = true, DatumPlane = true },
         _ => new PickFilter(),
     };
+
+    /// <summary>The pair tools share one pick set: the two entities the user picks decide which of the
+    /// six measurements is taken, so narrowing the filter per tool would only ask for mode switching.</summary>
+    public static PickFilter PairFilter() => new()
+    {
+        Vertex = true, Edge = true, PlanarOnly = true, DatumAxis = true, DatumPlane = true,
+    };
+
+    /// <summary>Entity class of a pick as the pair tools see it: a point, a line or a plane.</summary>
+    public static string KindGroup(string kind) => kind switch
+    {
+        SelKinds.Vertex or SelKinds.SectionVertex => "point",
+        SelKinds.Edge or SelKinds.SectionEdge or SelKinds.DatumAxis => "line",
+        SelKinds.Face or SelKinds.SectionFace or SelKinds.DatumPlane => "face",
+        _ => "",
+    };
+
+    /// <summary>The measurement two picks of these classes make, if the pair is one of the six.</summary>
+    public static MeasureTool? PairOf(string a, string b) => (a, b) switch
+    {
+        ("point", "point") => MeasureTool.PointToPoint,
+        ("point", "line") or ("line", "point") => MeasureTool.PointToLine,
+        ("point", "face") or ("face", "point") => MeasureTool.PointToFace,
+        ("line", "line") => MeasureTool.LineToLine,
+        ("line", "face") or ("face", "line") => MeasureTool.LineToFace,
+        ("face", "face") => MeasureTool.FaceToFace,
+        _ => null,
+    };
+
+    public static bool IsPair(MeasureTool tool) =>
+        tool is MeasureTool.PointToPoint or MeasureTool.PointToLine or MeasureTool.PointToFace
+            or MeasureTool.LineToLine or MeasureTool.LineToFace or MeasureTool.FaceToFace;
 
     public static bool Single(MeasureTool tool) => tool is MeasureTool.Radius or MeasureTool.Diameter;
 
@@ -152,6 +177,10 @@ internal sealed class MeasureToolPanel : PropertyPanel
         if (MeasureToolInfo.Single(tool))
         {
             valid = valid.TakeLast(1).ToList();
+        }
+        else if (MeasureToolInfo.IsPair(tool))
+        {
+            valid = valid.Take(2).ToList();
         }
         else if (MeasureToolInfo.Mixed(tool))
         {
@@ -268,6 +297,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
 
     private bool Allowed(SelItem it)
     {
+        if (MeasureToolInfo.IsPair(tool)) return PairAllowed(it);
         if (it.Kind == SelKinds.Vertex)
             return tool is MeasureTool.PointToPoint or MeasureTool.PointToLine or MeasureTool.PointToFace;
         if (it.Kind == SelKinds.SectionVertex)
@@ -331,6 +361,41 @@ internal sealed class MeasureToolPanel : PropertyPanel
         return false;
     }
 
+    /// <summary>A pair tool takes any vertex, any edge and any planar face or datum plane: which of
+    /// the six measurements is taken follows from the two picks, not from the tool it was opened as.</summary>
+    private bool PairAllowed(SelItem it)
+    {
+        switch (it.Kind)
+        {
+            case SelKinds.Vertex:
+                return true;
+            case SelKinds.SectionVertex:
+                return app.SectionVertexOf(it) != null;
+            case SelKinds.Edge:
+                return it.Index >= 0 && it.Index < app.Edges.Count;
+            case SelKinds.SectionEdge:
+                return app.SectionEdgeOf(it) != null;
+            case SelKinds.Face:
+                return it.Index >= 0 && it.Index < app.Faces.Count && NormalOf(it) != null;
+            case SelKinds.SectionFace:
+                return app.SectionFaceOf(it) != null && NormalOf(it) != null;
+            case SelKinds.DatumAxis:
+                return DirOf(it) != null;
+            case SelKinds.DatumPlane:
+                return NormalOf(it) != null;
+            default:
+                return false;
+        }
+    }
+
+    private MeasureTool Resolved(IReadOnlyList<SelItem> items)
+    {
+        if (!MeasureToolInfo.IsPair(tool) || items.Count < 2) return tool;
+        var a = MeasureToolInfo.KindGroup(items[0].Kind);
+        var b = MeasureToolInfo.KindGroup(items[1].Kind);
+        return MeasureToolInfo.PairOf(a, b) ?? tool;
+    }
+
     public override bool OnPick(SelItem item, bool additive)
     {
         var box = ActiveBox;
@@ -354,7 +419,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
             else
             {
                 next = new List<SelItem>(cur);
-                if (MeasureToolInfo.Mixed(tool))
+                if (MeasureToolInfo.Mixed(tool) && !MeasureToolInfo.IsPair(tool))
                 {
                     var sameKind = next.FindIndex(x => x.Kind == item.Kind);
                     if (sameKind >= 0) next[sameKind] = item;
@@ -404,12 +469,9 @@ internal sealed class MeasureToolPanel : PropertyPanel
 
     private static string FirstPrompt(MeasureTool tool) => tool switch
     {
-        MeasureTool.PointToPoint => "Select the first vertex",
-        MeasureTool.PointToLine => "Select a vertex or an edge",
-        MeasureTool.PointToFace => "Select a vertex or a planar face",
-        MeasureTool.LineToLine => "Select the first edge",
-        MeasureTool.LineToFace => "Select an edge or a planar face",
-        MeasureTool.FaceToFace => "Select the first planar face",
+        MeasureTool.PointToPoint or MeasureTool.PointToLine or MeasureTool.PointToFace
+            or MeasureTool.LineToLine or MeasureTool.LineToFace or MeasureTool.FaceToFace =>
+            "Select a point, an edge or a planar face",
         MeasureTool.Radius or MeasureTool.Diameter => "Select a circular edge or a round face",
         MeasureTool.Angle => "Select a line edge or a planar face",
         _ => "Select in the graphics area",
@@ -421,6 +483,18 @@ internal sealed class MeasureToolPanel : PropertyPanel
     {
         if (MeasureToolInfo.Single(tool))
             return items.Count == 0 ? FirstPrompt() : "";
+        if (MeasureToolInfo.IsPair(tool))
+        {
+            if (items.Count >= 2) return "";
+            if (items.Count == 0) return Loc.T("Select a point, an edge or a planar face");
+            return MeasureToolInfo.KindGroup(items[0].Kind) switch
+            {
+                "point" => Loc.T("Select a second point, an edge or a planar face"),
+                "line" => Loc.T("Select a point, another edge or a planar face"),
+                "face" => Loc.T("Select a point, an edge or another planar face"),
+                _ => Loc.T("Select a point, an edge or a planar face"),
+            };
+        }
         if (items.Count == 0) return FirstPrompt();
         if (items.Count >= 2) return "";
         var kind = items[0].Kind;
@@ -873,6 +947,8 @@ internal sealed class MeasureToolPanel : PropertyPanel
         string Xyz(Vec3 p) => string.Join(", ", ThreeDWorkspace.FormatGroup(new[] { p.X / u.Scale, p.Y / u.Scale, p.Z / u.Scale }, dec));
         string L(double v) => ThreeDWorkspace.FormatGroup(new[] { v / u.Scale }, dec)[0] + " " + u.Length;
         var items = _box?.Items.Select(i => i.Data as SelItem).Where(x => x != null).Select(x => x!).ToList() ?? new List<SelItem>();
+        if (items.Count > 2) items = items.Skip(items.Count - 2).ToList();
+        var mode = Resolved(items);
         var rows = new List<(string Key, string Value)>();
         MeasureAnnotation? candidate = null;
         if (MeasureToolInfo.Single(tool))
@@ -915,7 +991,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
         {
             var a = items[0];
             var b = items[1];
-            if (tool == MeasureTool.Angle)
+            if (mode == MeasureTool.Angle)
             {
                 ShowLeader(null, null);
                 if (AngleOf(a, b) is double ang)
@@ -928,18 +1004,18 @@ internal sealed class MeasureToolPanel : PropertyPanel
                     rows.Add(("Angle", Loc.T("Not applicable")));
                 }
             }
-            else if (tool is MeasureTool.PointToFace or MeasureTool.LineToFace)
+            else if (mode is MeasureTool.PointToFace or MeasureTool.LineToFace)
             {
                 var faceItem = a.Kind == SelKinds.Face || a.Kind == SelKinds.SectionFace || a.Kind == SelKinds.DatumPlane ? a : b;
                 var otherItem = ReferenceEquals(faceItem, a) ? b : a;
                 Vec3? onEntity = null;
                 if (FaceGeom(faceItem, out var origin, out var n, out _))
                 {
-                    if (tool == MeasureTool.PointToFace && otherItem.Kind is SelKinds.Vertex or SelKinds.SectionVertex)
+                    if (mode == MeasureTool.PointToFace && otherItem.Kind is SelKinds.Vertex or SelKinds.SectionVertex)
                         onEntity = otherItem.Kind == SelKinds.SectionVertex
                             ? (app.SectionVertexOf(otherItem)?.P ?? otherItem.P)
                             : otherItem.P;
-                    else if (tool == MeasureTool.LineToFace && EdgeGeom(otherItem, out var lp, out var ld, out var lm))
+                    else if (mode == MeasureTool.LineToFace && EdgeGeom(otherItem, out var lp, out var ld, out var lm))
                     {
                         // A line that crosses the plane touches it, so the distance is zero there; a
                         // parallel line is measured at its middle.
@@ -955,7 +1031,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
                         rows.Add(("Distance", L(Math.Abs(signed))));
                         var d = Vec.Sub(foot, p);
                         rows.Add(("dX, dY, dZ", Xyz(new Vec3(Math.Abs(d.X), Math.Abs(d.Y), Math.Abs(d.Z)))));
-                        if (tool == MeasureTool.LineToFace && AngleOf(a, b) is double ang)
+                        if (mode == MeasureTool.LineToFace && AngleOf(a, b) is double ang)
                             rows.Add(("Angle", Units.FormatNumber(ang, 2) + "°"));
                         ShowLeader(p, foot);
                         var distance = Math.Abs(signed);
@@ -981,7 +1057,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
                     rows.Add(("Distance", L(dd)));
                     var dv = dp2 - dp1;
                     rows.Add(("dX, dY, dZ", Xyz(new Vec3(Math.Abs(dv.X), Math.Abs(dv.Y), Math.Abs(dv.Z)))));
-                    if (tool is MeasureTool.LineToLine or MeasureTool.FaceToFace && AngleOf(a, b) is double dang)
+                    if (mode is MeasureTool.LineToLine or MeasureTool.FaceToFace && AngleOf(a, b) is double dang)
                         rows.Add(("Angle", Units.FormatNumber(dang, 2) + "°"));
                     ShowLeader(dp1, dp2);
                     if (dd > 1e-9)
@@ -995,7 +1071,7 @@ internal sealed class MeasureToolPanel : PropertyPanel
                         rows.Add(("Distance", L(r.Distance)));
                         var d = r.P2 - r.P1;
                         rows.Add(("dX, dY, dZ", Xyz(new Vec3(Math.Abs(d.X), Math.Abs(d.Y), Math.Abs(d.Z)))));
-                        if (tool is MeasureTool.LineToLine or MeasureTool.FaceToFace
+                        if (mode is MeasureTool.LineToLine or MeasureTool.FaceToFace
                             && AngleOf(a, b) is double ang)
                             rows.Add(("Angle", Units.FormatNumber(ang, 2) + "°"));
                         ShowLeader(r.P1, r.P2);
@@ -1019,7 +1095,11 @@ internal sealed class MeasureToolPanel : PropertyPanel
             ShowLeader(null, null);
         }
         _out?.SetRows(rows);
-        SetMessage("", PromptFor(items));
+        var prompt = PromptFor(items);
+        // Name the measurement the picks turned into, so an adaptive tool is never a surprise.
+        if (prompt.Length == 0 && items.Count >= 2 && MeasureToolInfo.IsPair(tool))
+            prompt = Loc.T(MeasureToolInfo.Title(mode));
+        SetMessage("", prompt);
         if (commit && candidate is { IsValid: true })
         {
             // A dimension anchored on the cut belongs to the cut: keep it only while the section exists.
