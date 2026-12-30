@@ -67,6 +67,7 @@ public sealed partial class Renderer
         _sectionCaps = src._sectionCaps;
         ShowEdges = src.ShowEdges;
         PreviewCut = src.PreviewCut;
+        SectionCapHidden = src.SectionCapHidden;
         Dpr = src.Dpr;
         _ss = src._ss;
         _width = src._width;

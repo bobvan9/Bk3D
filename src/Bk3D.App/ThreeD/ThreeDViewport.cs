@@ -448,6 +448,9 @@ internal sealed class ThreeDViewport : Control
         sectionCapKey = "";
         sectionCapGroups = null;
         ApplySectionCap(null);
+        // No exact caps exist for these positions, and the fallback re-rasterises the whole body
+        // every frame: hide the cut faces for the length of the drag instead of stalling it.
+        renderer.SectionCapHidden = true;
         renderer.SetSections(planes);
         renderer.RequestRender();
     }
@@ -675,7 +678,12 @@ internal sealed class ThreeDViewport : Control
         return result;
     }
 
-    private void SyncSectionCap() => ApplySectionCap(SectionCapFor(modelPartial));
+    private void SyncSectionCap()
+    {
+        // The drag is over: the exact cut faces are rebuilt below, so stop hiding them.
+        renderer.SectionCapHidden = false;
+        ApplySectionCap(SectionCapFor(modelPartial));
+    }
 
     private void ApplySectionCap(SectionCapGroup[]? groups)
     {

@@ -206,6 +206,13 @@ public sealed partial class Renderer
     public bool ShowEdges = true;
     public RenderTheme Theme { get; set; }
     public bool PreviewCut;
+    /// <summary>
+    /// While a section plane is dragged the exact cut faces are out of date. With no cap the cut
+    /// falls back to <see cref="ParityPass"/>, which re-rasterizes every triangle of the body for
+    /// each frame (tens of milliseconds); hiding the cut faces instead keeps the frame at body cost
+    /// and the exact caps come back the moment the drag ends.
+    /// </summary>
+    public bool SectionCapHidden;
     public bool HasPreviewBody => _previewMesh != null && _previewKind == "body";
     public double Dpr { get; private set; } = 1;
     /// <summary>Raster pixels per CSS pixel: Dpr times the active supersampling factor.</summary>
@@ -1078,6 +1085,7 @@ public sealed partial class Renderer
 
     private void DrawCap(Target t, MeshData m, string box, Mat4 vp, double[] clip, double[]? colorOverride)
     {
+        if (SectionCapHidden) return;
         if (ReferenceEquals(m, _modelMesh))
         {
             if (_sectionCaps.Length > 0)

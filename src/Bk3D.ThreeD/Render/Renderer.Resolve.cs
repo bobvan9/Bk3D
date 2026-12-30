@@ -62,7 +62,9 @@ public sealed partial class Renderer
     private bool TryGpuComposite()
     {
         if (GpuReadbackForced || _readbackEnv || !_facesOnGpu) return false;
-        if ((HasSection && !_capOnGpu) || _previewMesh != null) return false;
+        // A cut face the GPU did not draw only blocks the composite when the frame wants one; while a
+        // section plane is dragged the cut faces are hidden on purpose, so the GPU frame is complete.
+        if (((HasSection && !_capOnGpu) && !SectionCapHidden) || _previewMesh != null) return false;
         // The solid, line, point and triangle batches are overlays the passes replace; a frame that
         // carries them no longer has to come back at raster size. GpuOverlayBatches draws them with
         // the same arithmetic DrawSoftware's passes use, in the same order.
