@@ -10,10 +10,10 @@
     <AssemblyName>Bk3D</AssemblyName>
     <RootNamespace>Bk3D.App</RootNamespace>
     <ApplicationIcon>Resources\bk3d.ico</ApplicationIcon>
-    <Version>1.0.0.16</Version>
-    <AssemblyVersion>1.0.0.16</AssemblyVersion>
-    <FileVersion>1.0.0.16</FileVersion>
-    <InformationalVersion>1.0.0.16</InformationalVersion>
+    <Version>1.0.0.17</Version>
+    <AssemblyVersion>1.0.0.17</AssemblyVersion>
+    <FileVersion>1.0.0.17</FileVersion>
+    <InformationalVersion>1.0.0.17</InformationalVersion>
     <Product>Bk3D</Product>
     <Title>Bk3D</Title>
     <SatelliteResourceLanguages>zh-Hans;zh-Hant</SatelliteResourceLanguages>
