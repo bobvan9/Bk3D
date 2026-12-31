@@ -113,6 +113,12 @@ internal sealed class ThreeDViewport : Control
     private double wheelShown;
     private long wheelFrameT;
     private const double WheelTauMs = 55;
+    // A wheel spin owns the pointer: a hover pick rasterises the model again for each mouse move, so
+    // while the spin still owes frames (or barely stopped) the pre-selection waits. 200 ms is longer
+    // than the gap between two notches of a slow spin, so hovering never fights the zoom.
+    private const int WHEEL_HOVER_QUIET_MS = 200;
+    private bool WheelZooming =>
+        Math.Abs(wheelTarget - wheelShown) > 2e-4 || Environment.TickCount64 - wheelT < WHEEL_HOVER_QUIET_MS;
     // Camera distance at the last zoom-to-fit: annotation text is sized against it so labels grow and
     // shrink with the part instead of keeping a fixed on-screen size (the user asked for the former).
     private double annoBaseDist = -1;
@@ -2422,6 +2428,15 @@ internal sealed class ThreeDViewport : Control
         }
         if (kind == GestureKind.None)
         {
+            // A wheel spin owns the pointer: a hover pick rasterises the model again for every mouse
+            // move over the part, and during a zoom that pick is what the spin waits for. The wheel
+            // wins, and the pre-selection comes back on the first move after the spin stops.
+            if (WheelZooming)
+            {
+                session.Selection.SetHover(null);
+                ClearAnnotationHover();
+                return;
+            }
             if (OverlayMove?.Invoke((float)x, (float)y) == true)
             {
                 session.Selection.SetHover(null);
