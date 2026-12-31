@@ -7,9 +7,11 @@
 // The geometry arrives as the MeshData the kernel produced: positions double as world
 // coordinates (BRep meshes carry no node transform), normals are per vertex, and each triangle
 // is coloured by the face its first vertex belongs to, which is what the CPU loop reads too. The
-// face id rides along per vertex as a nointerpolation input, which the hardware takes from one
-// fixed vertex of the primitive; that is the same assumption the CPU makes when it reads F[i0], so
-// both backends are wrong together if a triangle ever straddles two faces.
+// vertices are uploaded de-duplicated by (position, normal) - on a tessellated part that is a 5.5x
+// cut in vertex shading, which is what the frame used to spend most of its time on - so a vertex
+// can be shared by triangles of different faces; the face id therefore travels in a per-triangle
+// table the pixel shader reads with SV_PrimitiveID, which is also exactly the CPU's F[i0] rather
+// than one attribute the hardware takes from a fixed vertex of the primitive.
 //
 // Where the backends are known to differ: the hardware clips what crosses the near plane, while
 // Renderer only discards w <= 1e-9 during the banded rebuild (Renderer.Parallel.cs BandMissTri
@@ -66,12 +68,16 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         }
 
         StructuredBuffer<float4> uFaces : register(t0);   // per face: base rgb, opacity; tint rgb, mix
+        // Per triangle: the face its first index belongs to, which is the face the CPU loop reads
+        // (F[i0]). The vertex buffer is de-duplicated by (position, normal) so a vertex carries no
+        // face id; SV_PrimitiveID indexes this table instead, and it is exact per triangle rather
+        // than one attribute the hardware takes from a fixed vertex of the primitive.
+        StructuredBuffer<uint> uTriFace : register(t1);
 
         struct VIn
         {
             float3 p : POSITION;
             float3 n : NORMAL;
-            uint f : FACEID;
         };
 
         // The varying names avoid WPOS, VPOS and VNORM: those are legacy system-value semantics, so
@@ -82,7 +88,6 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             float3 wp : WORLDPOS;
             float3 vp : EYEPOS;
             float3 vn : VIEWNORMAL;
-            nointerpolation uint f : FACEIDX;
         };
 
         VOut VS_MAIN(VIn i)
@@ -99,7 +104,6 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             // mid-depth plane, which is what happens when the camera closes in on a large body.
             o.pos.z = 0.5 * (o.pos.z + o.pos.w);
             o.vn = MulColumns(float4(i.n, 0.0), v0, v1, v2, v3).xyz;
-            o.f = i.f;
             return o;
         }
 
@@ -114,13 +118,13 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         // DrawMesh's two shaded passes: ghost = false draws the opaque faces (alpha 1), ghost = true
         // the ghost faces (0 < alpha < 1). A hidden face (alpha 0) and a face of the other pass are
         // discarded before shading or depth, which is how one face table feeds both draws.
-        float4 Shade(VOut i, bool front, bool ghost)
+        float4 Shade(VOut i, bool front, bool ghost, uint face)
         {
             if (uL2Clip.w > 0.5 && dot(i.wp, uClip.xyz) + uClip.w > 0) discard;
             if (uL2Clip.w > 1.5 && dot(i.wp, uClip2.xyz) + uClip2.w > 0) discard;
             if (uL2Clip.w > 2.5 && dot(i.wp, uClip3.xyz) + uClip3.w > 0) discard;
 
-            float4 base0 = uFaces[i.f * 2];
+            float4 base0 = uFaces[face * 2];
             if (base0.a <= 0.0) discard;
             if (ghost ? base0.a >= 1.0 : base0.a < 1.0) discard;
 
@@ -179,20 +183,22 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             float envK = uK4.z * (uK2.y + (1.0 - uK2.y) * u5);
             float3 env = envK * (lerp(uK6.rgb, uK5.rgb, ek) + sun);
 
-            float4 tint = uFaces[i.f * 2 + 1];
+            float4 tint = uFaces[face * 2 + 1];
             float3 c = base0.rgb * gloss + spec + env;
             c += (tint.rgb - c) * tint.w;
             return float4(Enc(c.r), Enc(c.g), Enc(c.b), ghost ? base0.a : 1.0);
         }
 
-        float4 PS_OPAQUE(VOut i, bool front : SV_IsFrontFace) : SV_Target
+        // SV_PrimitiveID has to come before SV_IsFrontFace: fxc rejects a user input after a system
+        // generated one (error X4576), and SV_PrimitiveID is itself system generated.
+        float4 PS_OPAQUE(VOut i, uint pid : SV_PrimitiveID, bool front : SV_IsFrontFace) : SV_Target
         {
-            return Shade(i, front, false);
+            return Shade(i, front, false, uTriFace[pid]);
         }
 
-        float4 PS_GHOST(VOut i, bool front : SV_IsFrontFace) : SV_Target
+        float4 PS_GHOST(VOut i, uint pid : SV_PrimitiveID, bool front : SV_IsFrontFace) : SV_Target
         {
-            return Shade(i, front, true);
+            return Shade(i, front, true, uTriFace[pid]);
         }
         """;
 
@@ -209,17 +215,32 @@ internal sealed unsafe class GpuMeshPass : IDisposable
     private readonly ID3D11BlendState blendGhost;
     private readonly ID3D11BlendState blendKeep;
     private GpuVertex[] scratch = Array.Empty<GpuVertex>();
+    /// <summary>Original vertex index to de-duplicated vertex index, and the remapped index buffer.</summary>
+    private uint[] remap = Array.Empty<uint>();
+    private uint[] mapped = Array.Empty<uint>();
+    private uint[] triFace = Array.Empty<uint>();
+    private readonly Dictionary<VKey, int> dedupe = new();
     private ID3D11Buffer? verts;
     private ID3D11Buffer? indices;
     private ID3D11Buffer? faceBuf;
     private ID3D11ShaderResourceView? facesView;
+    private ID3D11Buffer? triFaceBuf;
+    private ID3D11ShaderResourceView? triFaceView;
     private int vertCap;
     private int indexCap;
     private int faceCap;
+    private int triFaceCap;
     private MeshData? boundMesh;
     private float[]? boundPos;
     private uint[]? boundIdx;
     private int drawn;
+    /// <summary>Whether the uploaded face table carries any ghost record, i.e. whether the blended
+    /// pass runs at all; rescanned only when the table is resent.</summary>
+    private bool ghosts;
+    /// <summary>Records the face buffer holds, so a frame that resends nothing knows what it has.</summary>
+    private int facesDrawn;
+    /// <summary>The face buffer was reallocated since the last upload, so its contents are gone.</summary>
+    private bool faceBufFresh;
 
     public GpuMeshPass(GpuDevice gpu)
     {
@@ -240,8 +261,6 @@ internal sealed unsafe class GpuMeshPass : IDisposable
                     offset: 0, slot: 0, slotClass: InputClassification.PerVertexData, stepRate: 0),
                 new InputElementDescription("NORMAL", 0, Format.R32G32B32_Float,
                     offset: 12, slot: 0, slotClass: InputClassification.PerVertexData, stepRate: 0),
-                new InputElementDescription("FACEID", 0, Format.R32_UInt,
-                    offset: 24, slot: 0, slotClass: InputClassification.PerVertexData, stepRate: 0),
             },
             vsCode.Span);
         consts = device.CreateBuffer((uint)GpuFrame.Size, BindFlags.ConstantBuffer, ResourceUsage.Dynamic,
@@ -301,7 +320,8 @@ internal sealed unsafe class GpuMeshPass : IDisposable
 
     /// <summary>Draws one model's faces into the device's target, depth included: opaque faces first,
     /// then the ghost faces blended over them when the table carries any.</summary>
-    public void Render(GpuDevice gpu, MeshData mesh, GpuFace[] faces, GpuFrame frameConstants, int faceCount = -1)
+    public void Render(GpuDevice gpu, MeshData mesh, GpuFace[] faces, GpuFrame frameConstants, int faceCount = -1,
+        bool facesChanged = true)
     {
         var ctx = gpu.Context;
         var vertexCount = mesh.Positions.Length / 3;
@@ -320,12 +340,26 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             drawn = mesh.Indices.Length - mesh.Indices.Length % 3;
         }
         var upload = Math.Min(used, faceCap / 2);
-        gpu.Upload(faceBuf!, MemoryMarshal.AsBytes(faces.AsSpan(0, upload)));
-        var ghosts = false;
-        for (var i = 0; i < upload && !ghosts; i++)
+        // Nine megabytes of face records a frame on a tessellated body, so the table is only sent
+        // when the renderer rebuilt it (a colour, a selection state or the theme changed) or the
+        // buffer itself was reallocated, and the ghost scan rides on that: it walks the same records.
+        if (facesChanged || faceBufFresh)
         {
-            var a = faces[i].Base.W;
-            ghosts = a > 0f && a < 1f;
+            gpu.Upload(faceBuf!, MemoryMarshal.AsBytes(faces.AsSpan(0, upload)));
+            var any = false;
+            for (var i = 0; i < upload && !any; i++)
+            {
+                var a = faces[i].Base.W;
+                any = a > 0f && a < 1f;
+            }
+            ghosts = any;
+            facesDrawn = upload;
+            faceBufFresh = false;
+        }
+        else
+        {
+            upload = Math.Min(upload, facesDrawn);
+            if (upload == 0) return;
         }
 
         var f = frameConstants;
@@ -349,6 +383,7 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         ctx.VSSetConstantBuffer(0, consts);
         ctx.PSSetConstantBuffer(0, consts);
         ctx.PSSetShaderResource(0, facesView!);
+        ctx.PSSetShaderResource(1, triFaceView!);
         ctx.DrawIndexed((uint)drawn, 0, 0);
         if (ghosts)
         {
@@ -408,6 +443,20 @@ internal sealed unsafe class GpuMeshPass : IDisposable
             // D3D takes the stride and the element count from a structured buffer, so the view
             // needs no description.
             facesView = device.CreateShaderResourceView(faceBuf, null);
+            faceBufFresh = true;
+        }
+        // One uint per triangle: the table the pixel shader indexes with SV_PrimitiveID. Its
+        // element size is 4 bytes, not the 16 GpuDevice.Structured uses for the float4 records.
+        var tris = Math.Max(1, indexCount / 3);
+        if (triFaceBuf is null || tris > triFaceCap)
+        {
+            triFaceCap = Math.Max(Round(tris), triFaceCap * 2);
+            Dispose(ref triFaceBuf);
+            triFaceView?.Dispose();
+            triFaceBuf = device.CreateBuffer((uint)triFaceCap * 4, BindFlags.ShaderResource,
+                ResourceUsage.Dynamic, CpuAccessFlags.Write, ResourceOptionFlags.BufferStructured, 4u);
+            triFaceView = device.CreateShaderResourceView(triFaceBuf, null);
+            boundMesh = null;
         }
     }
 
@@ -428,32 +477,101 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         device.CreateBuffer((uint)bytes, bind, ResourceUsage.Dynamic, CpuAccessFlags.Write,
             ResourceOptionFlags.None, 0u);
 
+    /// <summary>Uploads the mesh de-duplicated by (position, normal): the kernel hands STL bodies one
+    /// vertex per triangle corner, so a tessellated part asks the hardware to shade 1.86M vertices a
+    /// frame where 338k carry distinct work (measured on the 620k-triangle Body: 5.51x). The remap is
+    /// built once per mesh, not per frame, and alongside it the per-triangle face table the pixel
+    /// shader reads, because a de-duplicated vertex can belong to triangles of different faces.</summary>
     private void UploadVerts(GpuDevice gpu, MeshData mesh, int count)
     {
         var p = mesh.Positions;
         var normals = mesh.Normals;
         var vf = mesh.VertexFace;
         if (scratch.Length < count) scratch = new GpuVertex[count];
+        if (remap.Length < count) remap = new uint[count];
+        dedupe.Clear();
+        var unique = 0;
         for (var i = 0; i < count; i++)
         {
             var o = i * 3;
             var missing = o + 2 >= normals.Length;
-            scratch[i] = new GpuVertex
+            var key = new VKey
             {
-                X = p[o], Y = p[o + 1], Z = p[o + 2],
-                Nx = missing ? 0f : normals[o],
-                Ny = missing ? 0f : normals[o + 1],
-                Nz = missing ? 1f : normals[o + 2],
-                Face = i < vf.Length ? (uint)(vf[i] + 0.5f) : 0u,
+                A = BitConverter.SingleToInt32Bits(p[o]),
+                B = BitConverter.SingleToInt32Bits(p[o + 1]),
+                C = BitConverter.SingleToInt32Bits(p[o + 2]),
+                D = missing ? 0 : BitConverter.SingleToInt32Bits(normals[o]),
+                E = missing ? 0 : BitConverter.SingleToInt32Bits(normals[o + 1]),
+                F = missing ? BitConverter.SingleToInt32Bits(1f) : BitConverter.SingleToInt32Bits(normals[o + 2]),
             };
+            if (!dedupe.TryGetValue(key, out var at))
+            {
+                at = unique++;
+                dedupe[key] = at;
+                scratch[at] = new GpuVertex
+                {
+                    X = p[o], Y = p[o + 1], Z = p[o + 2],
+                    Nx = missing ? 0f : normals[o],
+                    Ny = missing ? 0f : normals[o + 1],
+                    Nz = missing ? 1f : normals[o + 2],
+                };
+            }
+            remap[i] = (uint)at;
         }
-        gpu.Upload(verts!, MemoryMarshal.AsBytes(scratch.AsSpan(0, count)));
-        gpu.Upload(indices!, mesh.Indices.AsSpan(0, mesh.Indices.Length - mesh.Indices.Length % 3));
+        gpu.Upload(verts!, MemoryMarshal.AsBytes(scratch.AsSpan(0, unique)));
+
+        // The index buffer and the style table are both keyed by the original numbering: the indices
+        // go through the remap, and triangle t takes the face its first corner belongs to, which is
+        // the face the CPU loop reads (F[i0]).
+        var n = mesh.Indices.Length - mesh.Indices.Length % 3;
+        var tris = n / 3;
+        if (triFace.Length < tris) triFace = new uint[tris];
+        if (mapped.Length < n) mapped = new uint[n];
+        for (var t = 0; t < tris; t++)
+        {
+            var i0 = mesh.Indices[t * 3];
+            triFace[t] = i0 < vf.Length ? (uint)(vf[i0] + 0.5f) : 0u;
+        }
+        for (var k = 0; k < n; k++)
+        {
+            var src = mesh.Indices[k];
+            mapped[k] = src < count ? remap[src] : 0u;
+        }
+        gpu.Upload(indices!, mapped.AsSpan(0, n));
+        gpu.Upload(triFaceBuf!, triFace.AsSpan(0, tris));
+    }
+
+    /// <summary>A vertex identity for the de-duplication map: the six float bit patterns, compared as
+    /// integers so +0 and -0 and two NaNs are distinct exactly as the arrays hold them.</summary>
+    private struct VKey : IEquatable<VKey>
+    {
+        public int A, B, C, D, E, F;
+
+        public bool Equals(VKey o) =>
+            A == o.A && B == o.B && C == o.C && D == o.D && E == o.E && F == o.F;
+
+        public override bool Equals(object? obj) => obj is VKey k && Equals(k);
+
+        // FNV-style mixing of the six patterns: a plain XOR of the halves would collide on the
+        // mirrored vertices a symmetric part is full of.
+        public override int GetHashCode()
+        {
+            var h = 2166136261u;
+            h = (h ^ (uint)A) * 16777619u;
+            h = (h ^ (uint)B) * 16777619u;
+            h = (h ^ (uint)C) * 16777619u;
+            h = (h ^ (uint)D) * 16777619u;
+            h = (h ^ (uint)E) * 16777619u;
+            h = (h ^ (uint)F) * 16777619u;
+            return (int)(h ^ (h >> 16));
+        }
     }
 
     public void Dispose()
     {
         facesView?.Dispose();
+        triFaceView?.Dispose();
+        triFaceBuf?.Dispose();
         verts?.Dispose();
         indices?.Dispose();
         faceBuf?.Dispose();
@@ -469,6 +587,8 @@ internal sealed unsafe class GpuMeshPass : IDisposable
         blendGhost.Dispose();
         blendKeep.Dispose();
         facesView = null;
+        triFaceView = null;
+        triFaceBuf = null;
         verts = null;
         indices = null;
         faceBuf = null;

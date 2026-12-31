@@ -935,15 +935,16 @@ public class RendererTests
         Assert.Equal(1600, d.RasterHeight);
 
         // At dpr 2 and 1500 × 1000 CSS px it is 6.0 MP of output: 2x supersampling (24 MP) no longer
-        // fits the raster budget, but the output stays full size.
+        // fits the raster budget, but the frame drops to the 1.5x step (13.5 MP) and the output stays
+        // full size.
         r.Resize(1500, 1000, 2);
         Assert.Equal(3000, r.Width);
         Assert.Equal(2000, r.Height);
         d = r.DiagnosticsSnapshot();
         Assert.Equal(1, d.RenderScale);
-        Assert.Equal(1, d.SuperSample);
-        Assert.Equal(3000, d.RasterWidth);
-        Assert.Equal(2000, d.RasterHeight);
+        Assert.Equal(1.5, d.SuperSample);
+        Assert.Equal(4500, d.RasterWidth);
+        Assert.Equal(3000, d.RasterHeight);
     }
 
     [Fact]

@@ -46,7 +46,7 @@ public sealed partial class Renderer
     {
         if (_superSample <= 1) return 1;
         // The largest factor at or below the request that fits the budget: 2x, then 1.5x, then 1x.
-        if (outPixels * 4 <= MaxRasterPixels) return 2;
+        if (outPixels * 4 <= MaxRasterPixels) return Math.Min(_superSample, 2);
         if (outPixels * 2.25 <= MaxRasterPixels) return Math.Min(_superSample, 1.5);
         return 1;
     }

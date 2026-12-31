@@ -9,16 +9,17 @@ using System.Runtime.InteropServices;
 
 namespace Bk3D.ThreeD.Render;
 
-/// <summary>One model vertex: position, normal and the face it belongs to.</summary>
+/// <summary>One model vertex: position and normal. The face a triangle belongs to is no longer a
+/// vertex attribute: GpuMeshPass uploads the vertices de-duplicated by (position, normal), and a
+/// de-duplicated vertex is shared by triangles of different faces, so the face id comes from the
+/// per-triangle table the pass binds as SV_PrimitiveID -> uTriFace instead.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct GpuVertex
 {
     public float X, Y, Z;
     public float Nx, Ny, Nz;
-    public uint Face;
-    public uint Pad;
 
-    public const int Stride = 32;
+    public const int Stride = 24;
 }
 
 /// <summary>One mesh face: linear base colour with its opacity (0 hidden, 1 opaque, in between a

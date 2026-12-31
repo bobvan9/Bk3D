@@ -120,7 +120,13 @@ public sealed partial class Renderer
 
     public Camera Camera { get; private set; } = new();
     public string DisplayStyle { get; set; } = DisplayStyles.ShadedEdges;
-    public double[]? ModelColor;
+    /// <summary>The Appearance colour of the whole part, or null for the theme's model colour.</summary>
+    public double[]? ModelColor
+    {
+        get => _modelColor;
+        set { _modelColor = value; FaceTableVersion++; }
+    }
+    private double[]? _modelColor;
     private SectionPlane[] _sections = Array.Empty<SectionPlane>();
     public SectionPlane? Section
     {
@@ -213,7 +219,15 @@ public sealed partial class Renderer
     }
 
     public bool ShowEdges = true;
-    public RenderTheme Theme { get; set; }
+    /// <summary>Bumped by every setter whose value ends up in the GPU face table, so the pass can
+    /// keep the table it uploaded instead of resending nine megabytes a frame on a large body.</summary>
+    internal int FaceTableVersion { get; private set; }
+    private RenderTheme _theme = new();
+    public RenderTheme Theme
+    {
+        get => _theme;
+        set { _theme = value; FaceTableVersion++; }
+    }
     public bool PreviewCut;
     /// <summary>
     /// While a section plane is dragged the exact cut faces are out of date. With no cap the cut
@@ -382,6 +396,7 @@ public sealed partial class Renderer
             _faceStateData = new byte[Math.Max(0, faceCount)];
             _edgeStateData = new byte[Math.Max(0, edgeCount)];
             _faceColorData = new byte[Math.Max(0, faceCount) * 4];
+            FaceTableVersion++;
             RequestRender();
         }
     }
@@ -404,6 +419,7 @@ public sealed partial class Renderer
         {
             _faceStateData = face;
             _edgeStateData = edge;
+            FaceTableVersion++;
             RequestRender();
         }
     }
@@ -413,6 +429,7 @@ public sealed partial class Renderer
         lock (_gate)
         {
             _faceColorData = rgba;
+            FaceTableVersion++;
             RequestRender();
         }
     }

@@ -72,6 +72,11 @@ public sealed partial class Renderer
     private GpuCapPass? _gpuCap;
     private GpuGradientPass? _gpuGradient;
     private GpuFace[] _gpuFaces = Array.Empty<GpuFace>();
+    /// <summary>The FaceTableVersion and the face count the cached <see cref="_gpuFaces"/> was built
+    /// from, and whether this frame rebuilt it.</summary>
+    private int _gpuFacesVersion = -1;
+    private int _gpuFacesCount = -1;
+    private bool _gpuFacesRebuilt = true;
     private Vector4[] _edgeCols = Array.Empty<Vector4>();
     private float[] _edgePulls = Array.Empty<float>();
     private bool _facesOnGpu;
@@ -122,7 +127,8 @@ public sealed partial class Renderer
             var bg = Srgb.ToLinear(Theme.Background);
             _gpu.Clear(Srgb.Encode(bg[0]) / 255.0, Srgb.Encode(bg[1]) / 255.0, Srgb.Encode(bg[2]) / 255.0);
         }
-        _gpuPass!.Render(_gpu, mesh, BuildGpuFaces(mesh), GpuFrame.From(_cam, clip), FaceCount(mesh));
+        _gpuPass!.Render(_gpu, mesh, BuildGpuFaces(mesh), GpuFrame.From(_cam, clip), FaceCount(mesh),
+            _gpuFacesRebuilt);
         if (HasSection)
         {
             if (_sectionCaps.Length > 0)
@@ -348,11 +354,23 @@ public sealed partial class Renderer
 
     /// <summary>The face records DrawMesh resolves per triangle: base colour, then the selection or
     /// hover tint. The base alpha is the face's opacity: 0 skips it as hidden, 1 draws it opaque and
-    /// an in-between value is a ghost face that the pass blends over what is behind it.</summary>
+    /// an in-between value is a ghost face that the pass blends over what is behind it.
+    ///
+    /// The table is rebuilt only when one of its inputs changed (a colour, a selection state, the
+    /// theme), because the pass uploads it and nine megabytes a frame is a real cost on a tessellated
+    /// body. <see cref="_gpuFacesRebuilt"/> says whether this frame has a new table.</summary>
     private GpuFace[] BuildGpuFaces(MeshData mesh)
     {
         var count = FaceCount(mesh);
         if (_gpuFaces.Length < count) _gpuFaces = new GpuFace[Math.Max(count, 16)];
+        if (_gpuFacesVersion == FaceTableVersion && _gpuFacesCount == count)
+        {
+            _gpuFacesRebuilt = false;
+            return _gpuFaces;
+        }
+        _gpuFacesVersion = FaceTableVersion;
+        _gpuFacesCount = count;
+        _gpuFacesRebuilt = true;
         var model = Srgb.ToLinear(ModelColor ?? Theme.Model);
         var sel = Srgb.ToLinear(Theme.Selection);
         var hover = Srgb.ToLinear(Theme.Hover);
