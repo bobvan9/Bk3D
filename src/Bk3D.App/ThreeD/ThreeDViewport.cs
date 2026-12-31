@@ -325,16 +325,51 @@ internal sealed class ThreeDViewport : Control
     }
 
     /// <summary>
-    /// Frames drawn while the camera moves render at one sample per pixel; the settled frame after
-    /// the gesture restores supersampling. A 2x frame spends four times the fill on the same view the
-    /// user is only dragging through, and that fill is what the gesture waits for.
+    /// Frames drawn while the camera moves keep the settled supersampling. Rendering a gesture at one
+    /// sample per pixel and restoring 2x only 150 to 700 ms after the last input was exactly what the
+    /// user saw as grain: every notch of a slow wheel spin showed a 1x frame between 2x frames. A
+    /// gesture whose frames turn out too slow for this GPU falls back to 1x through
+    /// <see cref="WatchGestureCost"/>; the settle that ends the gesture brings 2x back.
     /// </summary>
     private void SetGestureQuality(bool moving)
     {
-        if (loading) return; // a build already holds the view at 1x and restores it itself
-        var ss = moving ? 1 : 2;
-        if (renderer.SuperSample == ss) return;
-        renderer.SuperSample = ss;
+        if (loading) return; // a build holds the view at 1x and restores it itself
+        if (renderer.SuperSample == 2) return;
+        renderer.SuperSample = 2;
+        Invalidate();
+    }
+
+    // A sustained gesture frame slower than this cannot keep up with the display: past it the gesture
+    // buys smoothness by giving up supersampling instead of the other way round. Measured on the
+    // 1622 × 1061 view of the P40 vGPU, 2x gesture frames sit at 15.4 ms median and 17.9 ms p95, so
+    // 24 ms only fires on a GPU that really cannot afford 2x.
+    private const double GESTURE_SLOW_MS = 24.0;
+
+    // One slow frame is a spike (a rebuild, a texture upload), not a slow gesture: four in a row are.
+    private const int GESTURE_SLOW_FRAMES = 4;
+    private int slowGestureFrames;
+
+    /// <summary>
+    /// Drops a gesture back to 1x once four of its frames in a row cost more than the display can wait
+    /// for. Only the gesture is downgraded, and never back up: one decision per gesture keeps the
+    /// image from flickering between 1x and 2x while the wheel turns.
+    /// </summary>
+    private void WatchGestureCost()
+    {
+        if (loading || !renderer.Interactive)
+        {
+            slowGestureFrames = 0;
+            return;
+        }
+        if (renderer.SuperSample <= 1) return;
+        if (renderer.LastFrameMs <= GESTURE_SLOW_MS)
+        {
+            slowGestureFrames = 0;
+            return;
+        }
+        if (++slowGestureFrames < GESTURE_SLOW_FRAMES) return;
+        slowGestureFrames = 0;
+        renderer.SuperSample = 1;
         Invalidate();
     }
 
@@ -351,6 +386,7 @@ internal sealed class ThreeDViewport : Control
         // interactive for the gesture diagnostics and asks for the frames.
         if (renderer.Camera.Animating) BeginInteraction();
         PumpWheelZoom();
+        WatchGestureCost();
         if (renderer.PumpActive) renderer.RequestRender();
         else renderer.Frame(NowMs());
         if (!renderer.Camera.Animating && !renderer.Dirty && kind == GestureKind.None
@@ -447,7 +483,6 @@ internal sealed class ThreeDViewport : Control
             if (settleFit) session.FitPending = false;
             ZoomToFit(false, false);
         }
-
         RefreshStates();
         renderer.RequestRender();
     }

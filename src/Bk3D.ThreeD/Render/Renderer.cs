@@ -484,6 +484,9 @@ public sealed partial class Renderer
     // feeds the gesture diagnostics in the host log.
     public void SetInteractive(bool interactive)
     {
+        // A new gesture is judged on its own frames: the cost of the settled frame before it must not
+        // make the first gesture frame look slow and drop the gesture to 1x before it is measured.
+        if (interactive && !_interactive) _lastFrameMs = 0;
         _interactive = interactive;
     }
 

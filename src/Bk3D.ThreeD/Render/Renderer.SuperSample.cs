@@ -7,10 +7,11 @@ namespace Bk3D.ThreeD.Render;
 public sealed partial class Renderer
 {
     // Largest raster target the supersampled frame may use (colour + depth + stencil + ghost
-    // buffers ≈ 14 bytes per raster pixel): 1080p × 2 and a 3542-wide view × 2 (15.0M) both fit,
-    // 4K × 2 (33M) does not. On a 3542 × 1061 view 2× costs ~+0.8 ms on a still frame and ~+1.7 ms
-    // on a gesture frame, which was accepted for the sharper edge; BK3D_SS_CAP lowers the budget on
-    // a machine that would rather have the cheapest drag.
+    // buffers ≈ 14 bytes per raster pixel): 1080p × 2 and a 3542-wide view × 2 (15.0M) both fit, and
+    // a full-screen 2560 × 1440 view at 2× (14.8M) fits too; 4K × 2 (33M) does not. Past the budget
+    // the frame stays at 1× and may use the FXAA fallback. The host also drops a gesture to 1× on its
+    // own when that gesture's frames turn out too slow (ThreeDViewport.WatchGestureCost).
+    // BK3D_SS_CAP overrides the budget on a machine that would rather have the cheapest drag.
     private static readonly long MaxRasterPixels =
         long.TryParse(Environment.GetEnvironmentVariable("BK3D_SS_CAP"), out var cap) && cap > 0
             ? cap

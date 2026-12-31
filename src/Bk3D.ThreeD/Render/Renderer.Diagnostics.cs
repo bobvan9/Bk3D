@@ -129,6 +129,11 @@ public sealed partial class Renderer
     private int _iaHead, _iaStored, _iaFrames, _iaGpuFrames, _iaCompositedFrames;
     private double _iaSumMs, _iaMaxMs;
     private int _iaOutW, _iaOutH, _iaSs, _iaRasterW, _iaRasterH;
+    private double _lastFrameMs;
+
+    /// <summary>Cost of the most recent interactive frame in milliseconds: the host reads it to
+    /// decide whether a gesture can still afford supersampling.</summary>
+    public double LastFrameMs => _lastFrameMs;
 
     /// <summary>What the renderer is drawing and how it got there, for the host's diagnostic log.</summary>
     public RenderDiagnostics DiagnosticsSnapshot()
@@ -246,6 +251,7 @@ public sealed partial class Renderer
     private void RecordInteractionLocked(double ms)
     {
         _iaFrames++;
+        _lastFrameMs = ms;
         _iaSumMs += ms;
         if (ms > _iaMaxMs) _iaMaxMs = ms;
         _iaTimes[_iaHead] = ms;
