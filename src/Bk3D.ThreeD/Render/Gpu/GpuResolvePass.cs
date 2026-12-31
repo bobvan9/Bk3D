@@ -60,8 +60,8 @@ internal sealed unsafe class GpuResolvePass : IDisposable
             return o;
         }
 
-        // Renderer.Downsample's box, written out for the one factor above 1 that exists: SuperSample
-        // clamps to 2, so a block is four texels and the average is exact rather than looped.
+        // Renderer.Downsample's box, written out for the factors above 1: SuperSample reaches 2, so a
+        // block is four texels and the average is exact rather than looped.
         float4 PS_BOX(PIn i) : SV_Target
         {
             int2 o = int2(i.pos.xy) * 2;
@@ -70,6 +70,26 @@ internal sealed unsafe class GpuResolvePass : IDisposable
                        + uTex.SampleLevel(uPt, (float2(o + int2(0, 1)) + 0.5) * uSrc.zw, 0).rgb
                        + uTex.SampleLevel(uPt, (float2(o + int2(1, 1)) + 0.5) * uSrc.zw, 0).rgb;
             return float4(sum * 0.25, 1.0);
+        }
+
+        // The 1.5x branch of the same pass: the source span starts at 1.5x and is 1.5 texels wide, so
+        // each axis covers one whole texel and the half of its neighbour: the 2:1 of nine average,
+        // four taps like the 2x pass above.
+        float4 PS_BOX15(PIn i) : SV_Target
+        {
+            float2 p = floor(i.pos.xy);
+            float2 a = p * 1.5;
+            float2 f0 = floor(a);
+            float2 w0 = (f0 + 1.0 - a) / 1.5;   // one whole texel or the half of one, of 1.5
+            float2 w1 = 1.0 - w0;
+            float2 t00 = (f0 + 0.5) * uSrc.zw;
+            float2 t11 = (f0 + 1.5) * uSrc.zw;
+            float3 sum =
+                  uTex.SampleLevel(uPt, float2(t00.x, t00.y), 0).rgb * (w0.x * w0.y)
+                + uTex.SampleLevel(uPt, float2(t11.x, t00.y), 0).rgb * (w1.x * w0.y)
+                + uTex.SampleLevel(uPt, float2(t00.x, t11.y), 0).rgb * (w0.x * w1.y)
+                + uTex.SampleLevel(uPt, float2(t11.x, t11.y), 0).rgb * (w1.x * w1.y);
+            return float4(sum, 1.0);
         }
 
         // Renderer.FxaaRow, tap for tap: the luma of the cross, the threshold that leaves a pixel
@@ -120,6 +140,7 @@ internal sealed unsafe class GpuResolvePass : IDisposable
 
     private readonly ID3D11VertexShader vs;
     private readonly ID3D11PixelShader box;
+    private readonly ID3D11PixelShader box15;
     private readonly ID3D11PixelShader fxaa;
     private readonly ID3D11Buffer consts;
     private readonly ID3D11RasterizerState raster;
@@ -131,9 +152,11 @@ internal sealed unsafe class GpuResolvePass : IDisposable
         var device = gpu.Device;
         var vsCode = Compiler.Compile(Hlsl, "VS_QUAD", "resolve.hlsl", "vs_5_0", ShaderFlags.None, EffectFlags.None);
         var boxCode = Compiler.Compile(Hlsl, "PS_BOX", "resolve.hlsl", "ps_5_0", ShaderFlags.None, EffectFlags.None);
+        var box15Code = Compiler.Compile(Hlsl, "PS_BOX15", "resolve.hlsl", "ps_5_0", ShaderFlags.None, EffectFlags.None);
         var fxaaCode = Compiler.Compile(Hlsl, "PS_FXAA", "resolve.hlsl", "ps_5_0", ShaderFlags.None, EffectFlags.None);
         vs = device.CreateVertexShader(vsCode.Span);
         box = device.CreatePixelShader(boxCode.Span);
+        box15 = device.CreatePixelShader(box15Code.Span);
         fxaa = device.CreatePixelShader(fxaaCode.Span);
         consts = device.CreateBuffer(GpuResolveConst.Size, BindFlags.ConstantBuffer, ResourceUsage.Dynamic,
             CpuAccessFlags.Write, ResourceOptionFlags.None, 0u);
@@ -158,8 +181,12 @@ internal sealed unsafe class GpuResolvePass : IDisposable
     }
 
     /// <summary>Box-filters the raster target into the resolve target at half its linear size, which is
-    /// what the renderer's only supersampling factor above 1 means for a finished-shading frame.</summary>
+    /// what the renderer's 2x supersampling factor means for a finished-shading frame.</summary>
     public void Box(GpuDevice gpu) => Draw(gpu, box);
+
+    /// <summary>Box-filters the raster target into the resolve target at two thirds of its linear size,
+    /// which is what the 1.5x factor means: one whole texel and the half of its neighbour per axis.</summary>
+    public void Box15(GpuDevice gpu) => Draw(gpu, box15);
 
     /// <summary>Smooths the raster target into the resolve target at its own size: an over-budget frame
     /// is already at 1x, so this pass is the whole remaining tail of it.</summary>
@@ -197,6 +224,7 @@ internal sealed unsafe class GpuResolvePass : IDisposable
     {
         vs.Dispose();
         box.Dispose();
+        box15.Dispose();
         fxaa.Dispose();
         consts.Dispose();
         raster.Dispose();

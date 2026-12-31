@@ -34,7 +34,7 @@ public sealed record RenderDiagnostics(
     double RenderScale,
     int OutputWidth,
     int OutputHeight,
-    int SuperSample,
+    double SuperSample,
     int RasterWidth,
     int RasterHeight,
     bool Interactive,
@@ -52,7 +52,7 @@ public sealed record RenderDiagnostics(
                $" | gpu=[{Gpu}]" +
                $" | css={RenderLogFormat.Num(CssWidth)}x{RenderLogFormat.Num(CssHeight)} " +
                $"dpr={RenderLogFormat.Num(Dpr)} scale={RenderLogFormat.Num(RenderScale)} " +
-               $"out={OutputWidth}x{OutputHeight} ss={SuperSample} raster={RasterWidth}x{RasterHeight} " +
+               $"out={OutputWidth}x{OutputHeight} ss={RenderLogFormat.Num(SuperSample)} raster={RasterWidth}x{RasterHeight} " +
                $"interactive={RenderLogFormat.Flag(Interactive)} pump={RenderLogFormat.Flag(PumpActive)} " +
                $"readbackForced={RenderLogFormat.Flag(GpuReadbackForced)}";
     }
@@ -88,7 +88,7 @@ public sealed record InteractionDiagnostics(
     double MaxScale,
     int OutputWidth,
     int OutputHeight,
-    int SuperSample,
+    double SuperSample,
     int RasterWidth,
     int RasterHeight,
     bool PumpActive)
@@ -105,7 +105,7 @@ public sealed record InteractionDiagnostics(
                $" | backend={Backend} state={BackendState} gpu=[{Gpu}]" +
                $" | css={RenderLogFormat.Num(CssWidth)}x{RenderLogFormat.Num(CssHeight)} " +
                $"dpr={RenderLogFormat.Num(Dpr)} scale={RenderLogFormat.ScaleRange(MinScale, MaxScale)} " +
-               $"out={OutputWidth}x{OutputHeight} ss={SuperSample} raster={RasterWidth}x{RasterHeight} " +
+               $"out={OutputWidth}x{OutputHeight} ss={RenderLogFormat.Num(SuperSample)} raster={RasterWidth}x{RasterHeight} " +
                $"pump={RenderLogFormat.Flag(PumpActive)}";
     }
 }
@@ -128,7 +128,8 @@ public sealed partial class Renderer
     private readonly double[] _iaTimes = new double[InteractionSampleCap];
     private int _iaHead, _iaStored, _iaFrames, _iaGpuFrames, _iaCompositedFrames;
     private double _iaSumMs, _iaMaxMs;
-    private int _iaOutW, _iaOutH, _iaSs, _iaRasterW, _iaRasterH;
+    private int _iaOutW, _iaOutH, _iaRasterW, _iaRasterH;
+    private double _iaSs;
     private double _lastFrameMs;
 
     /// <summary>Cost of the most recent interactive frame in milliseconds: the host reads it to

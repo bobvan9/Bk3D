@@ -947,6 +947,33 @@ public class RendererTests
     }
 
     [Fact]
+    public void SuperSampleAtOneAndAHalfKeepsWholePixels()
+    {
+        var r = FrontRenderer();
+        r.SuperSample = 1.5;
+        r.SetModel(Quad(), 1, 1);
+        r.DisplayStyle = DisplayStyles.Shaded;
+        r.Draw();
+        Assert.Equal(200, r.Width);
+        Assert.Equal(200, r.Height);
+        Assert.Equal(200 * 200, r.Pixels.Length);
+        var d = r.DiagnosticsSnapshot();
+        Assert.Equal(1.5, d.SuperSample);
+        Assert.Equal(300, d.RasterWidth);
+        Assert.Equal(300, d.RasterHeight);
+        Assert.True(MixedPixelsAlongColumn(r, 100) > 0, "1.5x should blend silhouette pixels");
+
+        // An odd output extent still lands on a whole raster pixel: 201 × 1.5 = 301.5 rounds to 302.
+        r.Resize(201, 101, 1);
+        Assert.Equal(201, r.Width);
+        Assert.Equal(101, r.Height);
+        d = r.DiagnosticsSnapshot();
+        Assert.Equal(1.5, d.SuperSample);
+        Assert.Equal(302, d.RasterWidth);
+        Assert.Equal(152, d.RasterHeight);
+    }
+
+    [Fact]
     public void SuperSampleParallelBandsMatchSequentialPixels()
     {
         if (!Renderer.ParallelDefault) return;

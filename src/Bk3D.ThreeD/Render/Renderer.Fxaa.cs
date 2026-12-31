@@ -1,6 +1,6 @@
 namespace Bk3D.ThreeD.Render;
 
-// Fallback anti-aliasing for frames that cannot be supersampled: when SuperSample is 2 and the
+// Fallback anti-aliasing for frames that cannot be supersampled: when SuperSample is 1.5 or 2 and the
 // raster target would exceed MaxRasterPixels, the frame stays at 1× and this light single-pass FXAA
 // runs over the output buffer instead of leaving it aliased. Moving and settled frames follow the
 // same rule.
@@ -18,7 +18,7 @@ public sealed partial class Renderer
 
     private bool WantsFxaa()
     {
-        if (!_fxaaFallback || _ss != 1) return false;
+        if (!_fxaaFallback || _ss > 1.0001) return false;
         return _superSample > 1 && (long)_outW * _outH * _superSample * _superSample > MaxRasterPixels;
     }
 

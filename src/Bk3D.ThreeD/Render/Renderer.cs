@@ -497,9 +497,9 @@ public sealed partial class Renderer
         var ow = Math.Max(1, (int)Math.Round(_cssW * dpr));
         var oh = Math.Max(1, (int)Math.Round(_cssH * dpr));
         var ss = EffectiveSuperSample((long)ow * oh);
-        var w = ow * ss;
-        var h = oh * ss;
-        var changed = _outW != ow || _outH != oh || _ss != ss || _width != w || _height != h ||
+        var w = RasterSize(ow, ss);
+        var h = RasterSize(oh, ss);
+        var changed = _outW != ow || _outH != oh || Math.Abs(_ss - ss) > 0.0005 || _width != w || _height != h ||
             (_pump is null && (_pixels.Length < w * h || _outPixels.Length < ow * oh));
         if (changed)
         {
@@ -514,7 +514,7 @@ public sealed partial class Renderer
                 EnsureRasterBuffers();
                 // The published buffer keeps its exact size: it is what the host reads. It doubles as
                 // the raster target only when the raster arrays happen to be exactly that size.
-                if (ss == 1 && _pixels.Length == ow * oh) _outPixels = _pixels;
+                if (ss <= 1.0001 && _pixels.Length == ow * oh) _outPixels = _pixels;
                 else if (_outPixels.Length < ow * oh || ReferenceEquals(_outPixels, _pixels))
                     _outPixels = new uint[ow * oh];
             }
@@ -658,7 +658,7 @@ public sealed partial class Renderer
         else
         {
             EnsureRasterBuffers();
-            if (_ss == 1 && _pixels.Length == _outW * _outH) _outPixels = _pixels;
+            if (_ss <= 1.0001 && _pixels.Length == _outW * _outH) _outPixels = _pixels;
             else if (_outPixels.Length < _outW * _outH || ReferenceEquals(_outPixels, _pixels))
                 _outPixels = new uint[_outW * _outH];
         }

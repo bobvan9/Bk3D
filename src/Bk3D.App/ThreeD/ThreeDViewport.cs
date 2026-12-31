@@ -334,13 +334,13 @@ internal sealed class ThreeDViewport : Control
     /// Frames drawn while the camera moves keep the settled supersampling. Rendering a gesture at one
     /// sample per pixel and restoring 2x only 150 to 700 ms after the last input was exactly what the
     /// user saw as grain: every notch of a slow wheel spin showed a 1x frame between 2x frames. A
-    /// gesture whose frames turn out too slow for this GPU falls back to 1x through
+    /// gesture whose frames turn out too slow for this GPU steps down through 1.5x to 1x in
     /// <see cref="WatchGestureCost"/>; the settle that ends the gesture brings 2x back.
     /// </summary>
     private void SetGestureQuality(bool moving)
     {
         if (loading) return; // a build holds the view at 1x and restores it itself
-        if (renderer.SuperSample == 2) return;
+        if (renderer.SuperSample >= 1.9999) return;
         renderer.SuperSample = 2;
         Invalidate();
     }
@@ -356,9 +356,10 @@ internal sealed class ThreeDViewport : Control
     private int slowGestureFrames;
 
     /// <summary>
-    /// Drops a gesture back to 1x once four of its frames in a row cost more than the display can wait
-    /// for. Only the gesture is downgraded, and never back up: one decision per gesture keeps the
-    /// image from flickering between 1x and 2x while the wheel turns.
+    /// Steps a gesture's supersampling down once four of its frames in a row cost more than the display
+    /// can wait for: 2x to 1.5x first, 1.5x to 1x if the slower frames keep coming. Only the gesture is
+    /// downgraded, and never back up: 1.5x is the middle the user picked for a large window, and one
+    /// direction per gesture keeps the image from flickering between factors while the wheel turns.
     /// </summary>
     private void WatchGestureCost()
     {
@@ -367,7 +368,7 @@ internal sealed class ThreeDViewport : Control
             slowGestureFrames = 0;
             return;
         }
-        if (renderer.SuperSample <= 1) return;
+        if (renderer.SuperSample <= 1.0001) return;
         if (renderer.LastFrameMs <= GESTURE_SLOW_MS)
         {
             slowGestureFrames = 0;
@@ -375,7 +376,7 @@ internal sealed class ThreeDViewport : Control
         }
         if (++slowGestureFrames < GESTURE_SLOW_FRAMES) return;
         slowGestureFrames = 0;
-        renderer.SuperSample = 1;
+        renderer.SuperSample = renderer.SuperSample > 1.6 ? 1.5 : 1.0;
         Invalidate();
     }
 

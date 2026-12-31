@@ -85,15 +85,16 @@ public sealed partial class Renderer
         if (!OverlaysStayOnGpu()) return false;
         var gpu = _gpu!;
         var ss = _ss;
-        // The device's filter is the 2x2 the shader was written out for. A factor past the one the
-        // public setter can reach would average the wrong taps, so it stays with the rasteriser.
-        if (ss > 2) return false;
+        // The device has a filter for each factor the setter can reach: the 2x2 box, the 1.5x box
+        // and FXAA for a frame that stayed at 1x. Anything else would average the wrong taps, so it
+        // stays with the rasteriser.
+        if (ss > 2.0001) return false;
         var profStart = _profPath is not null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         if (_lines.Count != 0 || _points.Count != 0 || _tris.Count != 0) GpuOverlayBatches(ClipVec());
         if (profStart != 0)
             _profOverlayTicks = System.Diagnostics.Stopwatch.GetTimestamp() - profStart;
         var profAfterOverlay = _profPath is not null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        if (ss == 1 && !WantsGpuFxaa())
+        if (ss <= 1.0001 && !WantsGpuFxaa())
         {
             // Nothing to filter and nothing to smooth: the raster target is the frame, so this is the
             // one readback and the depth stays where it is.
@@ -142,9 +143,14 @@ public sealed partial class Renderer
         _rbPendingValid = false;
         _gpuResolve ??= new GpuResolvePass(gpu);
         gpu.ResizeResolve(_outW, _outH);
-        if (ss == 2)
+        if (ss >= 1.9999)
         {
             _gpuResolve.Box(gpu);
+            gpu.ReadbackResolve(_outPixels);
+        }
+        else if (ss >= 1.4999)
+        {
+            _gpuResolve.Box15(gpu);
             gpu.ReadbackResolve(_outPixels);
         }
         else
@@ -162,7 +168,7 @@ public sealed partial class Renderer
     /// supersampled target exceeded the raster budget stayed at 1x and takes the fallback. Below three
     /// pixels there is no neighbourhood to smooth.</summary>
     private bool WantsGpuFxaa() =>
-        _fxaaFallback && _ss == 1 && _outW >= 3 && _outH >= 3 &&
+        _fxaaFallback && _ss <= 1.0001 && _outW >= 3 && _outH >= 3 &&
         _superSample > 1 && (long)_outW * _outH * _superSample * _superSample > MaxRasterPixels;
 
     private void ReleaseGpuResolve()
