@@ -409,6 +409,19 @@ internal sealed class ThreeDViewport : Control
 
     public void SyncModel() => SyncModel(settleFit: true);
 
+    /// <summary>Frames the pending fit, if any. A tab that was just opened is still empty while its
+    /// document loads, so a layout/resize or an early sync can arrive with nothing to frame; the
+    /// request has to stay pending then, otherwise the build that finally delivers the model opens
+    /// it off screen (e.g. the second STL opened in a session inherited the first model's camera).</summary>
+    private void ApplyPendingFit()
+    {
+        if (!session.FitPending) return;
+        if (renderer.Camera.Width <= 1 || renderer.Camera.Height <= 1) return;
+        if (session.Bbox == null && renderer.Camera.SceneBounds == null) return;
+        session.FitPending = false;
+        ZoomToFit(false, false);
+    }
+
     /// <summary>Syncs the model; with settleFit false (a build still in progress) the view fits the parts
     /// finished so far but the pending fit stays pending for the final result.</summary>
     public void SyncModel(bool settleFit, bool isPartial = false)
@@ -428,11 +441,13 @@ internal sealed class ThreeDViewport : Control
             : 100;
         renderer.Camera.SceneRadius = Math.Max(diag, 100);
         ApplyModelColor();
-        if (session.FitPending && renderer.Camera.Width > 1 && renderer.Camera.Height > 1)
+        if (session.FitPending && renderer.Camera.Width > 1 && renderer.Camera.Height > 1
+            && (session.Bbox != null || renderer.Camera.SceneBounds != null))
         {
             if (settleFit) session.FitPending = false;
-            if (session.Bbox != null || renderer.Camera.SceneBounds != null) ZoomToFit(false, false);
+            ZoomToFit(false, false);
         }
+
         RefreshStates();
         renderer.RequestRender();
     }
@@ -2914,11 +2929,7 @@ internal sealed class ThreeDViewport : Control
         var s = ChromeStyle.Scale(this);
         var dpr = s * DeviceDpi / 96.0;
         renderer.Resize(ClientSize.Width / s, ClientSize.Height / s, dpr);
-        if (session.FitPending && renderer.Camera.Width > 1 && renderer.Camera.Height > 1)
-        {
-            session.FitPending = false;
-            if (session.Bbox != null || renderer.Camera.SceneBounds != null) ZoomToFit(false, false);
-        }
+        ApplyPendingFit();
         CameraMoved?.Invoke();
     }
 
