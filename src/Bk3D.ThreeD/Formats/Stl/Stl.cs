@@ -168,7 +168,7 @@ public static class Stl
     private static void FillSmallHoles(List<Vec3> verts, List<int> indices, double diag, double totalArea)
     {
         if (indices.Count < 6 || !(totalArea > 0)) return;
-        var edgeMap = new Dictionary<long, int>();
+        var edgeMap = new Dictionary<long, int>(StlMesh.EdgeKeyComparer.Instance);
         var from = new List<int>();
         var to = new List<int>();
         var count = new List<int>();
@@ -193,6 +193,7 @@ public static class Stl
             AddEdge(c, a);
         }
 
+
         // A missing face runs along each boundary edge opposite to its neighbour.
         var nextEdge = new Dictionary<int, int>();
         var boundary = 0;
@@ -216,15 +217,19 @@ public static class Stl
             var startFrom = to[start];
             var cur = startFrom;
             var loop = new List<int>();
+            var seen = new HashSet<int>();
             var ok = true;
             while (true)
             {
                 if (!nextEdge.TryGetValue(cur, out var e) || used[e]) { ok = false; break; }
                 used[e] = true;
                 loop.Add(cur);
+                seen.Add(cur);
                 cur = from[e];
                 if (cur == startFrom) break;
-                if (loop.Count > boundary || loop.Contains(cur)) { ok = false; break; }
+                // A hash lookup keeps long boundary loops linear; a list scan here
+                // turned big open boundaries into quadratic work.
+                if (loop.Count > boundary || seen.Contains(cur)) { ok = false; break; }
             }
             if (!ok || loop.Count < 3) continue;
 

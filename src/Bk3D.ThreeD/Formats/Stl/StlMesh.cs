@@ -147,6 +147,29 @@ public sealed class StlMesh
         }
     }
 
+    /// <summary>
+    /// Packs an edge as ((long)a &lt;&lt; 32) | b and hashes it with a mixing function.
+    /// The default Int64 hash (low word XOR high word) collapses the low, nearly
+    /// sequential vertex indices of a mesh onto very few buckets, so large meshes
+    /// degenerated into long bucket chains and quadratic import time.
+    /// </summary>
+    internal sealed class EdgeKeyComparer : IEqualityComparer<long>
+    {
+        public static readonly EdgeKeyComparer Instance = new();
+        public bool Equals(long x, long y) => x == y;
+        public int GetHashCode(long value)
+        {
+            unchecked
+            {
+                var h = (ulong)value;
+                h ^= h >> 33;
+                h *= 0xFF51AFD7ED558CCDUL;
+                h ^= h >> 33;
+                return (int)h;
+            }
+        }
+    }
+
     private struct EdgeRec
     {
         public int A, B, T0, T1, Count;
@@ -180,7 +203,7 @@ public sealed class StlMesh
 
         // Edges and connected components.
         var compDsu = new Dsu(nt);
-        var edgeMap = new Dictionary<long, int>(nt * 2);
+        var edgeMap = new Dictionary<long, int>(nt * 2, EdgeKeyComparer.Instance);
         var edges = new List<EdgeRec>(nt * 2);
         void AddEdge(int t, int u, int v)
         {
