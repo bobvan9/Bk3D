@@ -43,6 +43,68 @@ public sealed class DatumEntity
     };
 }
 
+/// <summary>The reference set a part is normally started with: the three origin planes (X-Y, Y-Z,
+/// X-Z) and the three origin axes (X, Y, Z). Anything already in the document is left alone, so
+/// asking for the default set twice adds nothing.</summary>
+public static class DefaultDatums
+{
+    /// <summary>Normal and in-plane x direction of the three origin planes, in X-Y, Y-Z, X-Z order.</summary>
+    public static readonly (Vec3 Normal, Vec3 X)[] Planes =
+    {
+        (new Vec3(0, 0, 1), new Vec3(1, 0, 0)),
+        (new Vec3(1, 0, 0), new Vec3(0, 1, 0)),
+        (new Vec3(0, 1, 0), new Vec3(1, 0, 0)),
+    };
+
+    /// <summary>Directions of the three origin axes, in X, Y, Z order.</summary>
+    public static readonly Vec3[] Axes =
+    {
+        new(1, 0, 0), new(0, 1, 0), new(0, 0, 1),
+    };
+
+    /// <summary>The entities of the default set that the document does not carry yet. They come back
+    /// without an id: the caller allocates one as it adds them.</summary>
+    public static List<DatumEntity> Missing(IEnumerable<DatumEntity>? existing)
+    {
+        var have = existing == null
+            ? new List<DatumEntity>()
+            : existing.Where(d => d.IsValid).ToList();
+        var missing = new List<DatumEntity>();
+        foreach (var (normal, x) in Planes)
+        {
+            if (have.Any(d => d.Kind == DatumKind.Plane && IsOriginPlane(d, normal))) continue;
+            missing.Add(new DatumEntity
+            {
+                Kind = DatumKind.Plane, Origin = Vec3.Zero, Direction = normal, XDirection = x,
+            });
+        }
+        foreach (var dir in Axes)
+        {
+            if (have.Any(d => d.Kind == DatumKind.Axis && IsOriginAxis(d, dir))) continue;
+            missing.Add(new DatumEntity { Kind = DatumKind.Axis, Origin = Vec3.Zero, Direction = dir });
+        }
+        return missing;
+    }
+
+    /// <summary>Same plane as the origin plane with that normal: parallel to it and not offset from
+    /// the origin.</summary>
+    private static bool IsOriginPlane(DatumEntity d, Vec3 normal)
+    {
+        if (d.Direction is not Vec3 n || Vec.Len(n) < Vec.EPS) return false;
+        if (Vec.Len(Vec.Cross(Vec.Normalize(n), normal)) > 1e-6) return false;
+        return Math.Abs(Vec.Dot(d.Origin, normal)) <= 1e-6 * (1 + Vec.Len(d.Origin));
+    }
+
+    /// <summary>Same line as the origin axis with that direction.</summary>
+    private static bool IsOriginAxis(DatumEntity d, Vec3 dir)
+    {
+        if (d.Direction is not Vec3 n || Vec.Len(n) < Vec.EPS) return false;
+        if (Vec.Len(Vec.Cross(Vec.Normalize(n), dir)) > 1e-6) return false;
+        var offset = d.Origin - dir * Vec.Dot(d.Origin, dir);
+        return Vec.Len(offset) <= 1e-6 * (1 + Vec.Len(d.Origin));
+    }
+}
+
 public static class DatumGeometry
 {
     public static bool Finite(Vec3 v) => double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);

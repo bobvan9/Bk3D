@@ -68,6 +68,10 @@ public static partial class TranslationsZh
         m["Datum plane created."] = "已创建基准面。";
         m["Datum axis created."] = "已创建基准轴。";
         m["Datum point created."] = "已创建基准点。";
+        m["Default Datums"] = "默认基准";
+        m["Create the three origin datum planes (X-Y, Y-Z, X-Z) and the three datum axes through the origin (X, Y, Z) in one click."] = "一键建立三个原点基准面（X-Y、Y-Z、X-Z）和三条穿过原点的基准轴（X、Y、Z）。";
+        m["Created default datums: {0} plane(s) and {1} axis/axes."] = "已建立默认基准：{0} 个基准面、{1} 条基准轴。";
+        m["The default datum planes and axes are already there."] = "默认基准面和基准轴都已存在。";
         m["Method"] = "方式";
         m["Face / Plane"] = "面/基准面";
         m["Face + Point"] = "面 + 点";

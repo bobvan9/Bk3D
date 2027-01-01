@@ -96,7 +96,7 @@ internal sealed partial class ThreeDWorkspace
                 {
                     Sub("Datum", "datumPlane", () => new List<MenuItem>
                     {
-                        M("datumPlane"), M("datumAxis"), M("datumPoint"),
+                        M("datumPlane"), M("datumAxis"), M("datumPoint"), Sep(), M("datumDefault"),
                     }),
                     Sub("Evaluate", "measure", () => new List<MenuItem>
                     {

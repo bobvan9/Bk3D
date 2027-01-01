@@ -101,6 +101,7 @@ internal static class ThreeDIcons
         ["datumPlane"] = P("M3 17l5-10h13l-5 10z", "a") + P("M3 17l5-10h13l-5 10z") + P("M19 15v4M17 17h4", "thin"),
         ["datumAxis"] = DASH("M4 20L20 4", "5 2 1.5 2") + DOT(12, 12) + P("M16 16l4 4M20 16l-4 4", "thin"),
         ["datumPoint"] = C(12, 12, 2.5, "f") + C(12, 12, 6.5) + P("M12 2v3M12 19v3M2 12h3M19 12h3", "thin"),
+        ["datumDefault"] = DOT(12, 12) + P("M12 12L20 6") + P("M12 12L20 18") + P("M12 11V3"),
         ["origin"] = P("M5 19V5M5 19h14") + P("M3 7l2-2 2 2M17 17l2 2-2 2") + DOT(5, 19),
         ["material"] = P("M4 8l8-4 8 4-8 4z", "a") + P("M4 8v8l8 4 8-4V8M12 12v8") + P("M6 13.5l4 2M6 16.5l4 2M14 15.5l4-2M14 18.5l4-2", "thin"),
         ["part"] = P(CubeTop, "a") + P(CubeLeft, "s") + P(CubeRight),

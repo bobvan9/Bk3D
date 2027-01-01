@@ -66,6 +66,47 @@ public class DatumTests
     }
 
     [Fact]
+    public void DefaultSetIsTheThreeOriginPlanesAndAxesAndIsNotDuplicated()
+    {
+        var missing = DefaultDatums.Missing(null);
+        Assert.Equal(3, missing.Count(d => d.Kind == DatumKind.Plane));
+        Assert.Equal(3, missing.Count(d => d.Kind == DatumKind.Axis));
+        foreach (var d in missing) Near(Vec3.Zero, d.Origin);
+
+        var normals = missing.Where(d => d.Kind == DatumKind.Plane).Select(d => d.Direction!.Value).ToList();
+        Assert.Contains(normals, n => Math.Abs(Math.Abs(n.Z) - 1) < 1e-9);   // X-Y
+        Assert.Contains(normals, n => Math.Abs(Math.Abs(n.X) - 1) < 1e-9);   // Y-Z
+        Assert.Contains(normals, n => Math.Abs(Math.Abs(n.Y) - 1) < 1e-9);   // X-Z
+        var axes = missing.Where(d => d.Kind == DatumKind.Axis).Select(d => d.Direction!.Value).ToList();
+        Assert.Contains(axes, a => Math.Abs(a.X - 1) < 1e-9);
+        Assert.Contains(axes, a => Math.Abs(a.Y - 1) < 1e-9);
+        Assert.Contains(axes, a => Math.Abs(a.Z - 1) < 1e-9);
+
+        // Adding the set once and asking again adds nothing.
+        var doc = Document.NewDocument("Defaults");
+        doc.Datums = new();
+        var occupied = new HashSet<string>();
+        var added = DefaultDatums.Missing(doc.Datums);
+        foreach (var m in added)
+        {
+            var copy = m.Clone();
+            copy.Id = Document.AllocateId(doc, "d", occupied);
+            doc.Datums.Add(copy);
+        }
+        Assert.Empty(DefaultDatums.Missing(doc.Datums));
+        Assert.Equal(6, doc.Datums.Count);
+
+        // A plane flipped about the origin, or moved off it, only fills its own slot.
+        doc.Datums[0].Direction = new Vec3(0, 0, -3);
+        doc.Datums[0].Origin = new Vec3(0, 0, 5);
+        var again = DefaultDatums.Missing(doc.Datums);
+        Assert.Single(again);
+        Assert.Equal(DatumKind.Plane, again[0].Kind);
+        Near(new Vec3(0, 0, 1), again[0].Direction!.Value);
+        Assert.True(again[0].IsValid);
+    }
+
+    [Fact]
     public void DatumsSurviveDocumentRoundTripsAndMalformedEntriesAreDropped()
     {
         var doc = Document.NewDocument("Datums");

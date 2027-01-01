@@ -33,7 +33,7 @@ internal sealed partial class ThreeDWorkspace
                     Panel("Position", ("centerOrigin", true), ("alignToXy", true), ("rotateZ", true)),
                     Panel("Scale", ("scaleUp", false), ("scaleDown", false), ("scaleRatio", true)),
                     Panel("Appearance", ("material", true), ("appearance", true)),
-                    Panel(Loc.T("Datum"), ("datumPlane", true), ("datumAxis", true), ("datumPoint", true)),
+                    Panel(Loc.T("Datum"), ("datumPlane", true), ("datumAxis", true), ("datumPoint", true), ("datumDefault", true)),
                     Panel("Measure",
                         ("massProperties", true), ("sectionView", true),
                         ("measure", true), ("quickMeasure", true), ("envelopeBox", true),

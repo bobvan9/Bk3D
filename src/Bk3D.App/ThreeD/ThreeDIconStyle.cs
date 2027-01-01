@@ -48,6 +48,7 @@ internal static class ThreeDIconStyle
         ["datumPlane"] = "aab",
         ["datumAxis"] = "bat",
         ["datumPoint"] = "rra",
+        ["datumDefault"] = "abbb",
         // Measure
         ["measure"] = "ba",
         ["quickMeasure"] = "btarr",

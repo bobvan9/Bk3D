@@ -328,6 +328,10 @@ internal sealed partial class ThreeDWorkspace
             "Create a datum point at a picked point on the model.",
             "datum datum point reference 基准点 基准 点",
             enabled: () => _session.Bbox != null && In3d());
+        Cmd("datumDefault", "Default Datums", CreateDefaultDatums, "datumDefault", null,
+            "Create the three origin datum planes (X-Y, Y-Z, X-Z) and the three datum axes through the origin (X, Y, Z) in one click.",
+            "datum default origin 默认 基准 原点 坐标面 坐标轴 X Y Z",
+            enabled: () => _session.Bbox != null && In3d());
 
         // ---- evaluate ----
         Cmd("measure", "Measure", () => OpenPanel(new MeasurePanel(this)), "measure", null,
@@ -502,6 +506,35 @@ internal sealed partial class ThreeDWorkspace
         _session.Store.Change(Loc.T("Center at Origin"), doc => PartTransform.TranslatePart(doc, delta));
         _viewport.ZoomToFit();
         SetStatus(Loc.T("Moved the part center to the origin."), true);
+    }
+
+    /// <summary>One click for the base reference set: the three origin planes (X-Y, Y-Z, X-Z) and
+    /// the three axes through the origin (X, Y, Z). Whatever the document already carries is left
+    /// alone, so pressing it again adds nothing.</summary>
+    private void CreateDefaultDatums()
+    {
+        var missing = DefaultDatums.Missing(_session.Store.Doc.Datums);
+        if (missing.Count == 0)
+        {
+            SetStatus(Loc.T("The default datum planes and axes are already there."), true);
+            return;
+        }
+        var planes = missing.Count(d => d.Kind == DatumKind.Plane);
+        var axes = missing.Count(d => d.Kind == DatumKind.Axis);
+        _session.Store.Change(Loc.T("Default Datums"), doc =>
+        {
+            var occupied = new HashSet<string>(doc.Features.Select(f => f.Id));
+            if (doc.Datums != null)
+                foreach (var d in doc.Datums) occupied.Add(d.Id);
+            doc.Datums ??= new List<DatumEntity>();
+            foreach (var m in missing)
+            {
+                var copy = m.Clone();
+                copy.Id = Document.AllocateId(doc, "d", occupied);
+                doc.Datums.Add(copy);
+            }
+        }, reason: "datum");
+        SetStatus(Loc.F("Created default datums: {0} plane(s) and {1} axis/axes.", planes, axes), true);
     }
 
     private void ScaleByFactor(double factor, string action, string done)
