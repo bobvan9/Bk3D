@@ -16,7 +16,7 @@
     <InformationalVersion>1.0.0.18</InformationalVersion>
     <Product>Bk3D</Product>
     <Title>Bk3D</Title>
-    <SatelliteResourceLanguages>zh-Hans;zh-Hant</SatelliteResourceLanguages>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>
